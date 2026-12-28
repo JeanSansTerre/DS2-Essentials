@@ -1,0 +1,664 @@
+// The app: a small window that puts the mod (src/, an xinput1_3.dll) in the game's folder or takes it
+// out again, for Scholar of the First Sin and the original Dark Souls II, starts the game, and sets the
+// stick deadzone and the fixes. Both DLLs are inside this exe, so it's all there is to download, and it
+// never goes on the internet. The games work the same with it closed.
+//
+// The settings are files in %LOCALAPPDATA%\ds2-essentials\ (src/deadzone.h, src/fixes.h) that the DLL
+// reads; both games share them. While a fix is in place in a running game the DLL holds a named mutex,
+// which is how the window can say so.
+#define WIN32_LEAN_AND_MEAN
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
+#include <windows.h>
+#include <commdlg.h>
+#include <shellapi.h>
+#include <tlhelp32.h>
+#include <string>
+#include <vector>
+#include "uifont.h"
+#include "../src/deadzone.h"
+#include "../src/fixes.h"
+#include "../src/name.h"
+#include "../src/versions.h"
+
+enum { ID_INSTALL = 101, ID_INSTALL2, ID_LAUNCH, ID_LAUNCH2, ID_DZ_ON, ID_DEAD_LESS, ID_DEAD_MORE, ID_ANTI_LESS, ID_ANTI_MORE,
+       ID_JUMP, ID_LOGOS, ID_OFFLINE, ID_MENU, ID_CLICKS, ID_CREDITS, ID_TIMER };
+enum { RES_X64 = 10, RES_X86, RES_CREDITS };
+
+static const wchar_t* DLL = L"xinput1_3.dll";
+static const wchar_t* KEPT = L"xinput1_3.dll.before-ds2-essentials";  // another mod's, put back by Remove
+static const wchar_t* EXE = L"DarkSoulsII.exe";
+
+static HWND g_wnd, g_install[2], g_launch[2], g_dz_on, g_dz_step[4], g_fix[5], g_credits;
+static std::wstring g_data;  // the settings folder, trailing backslash
+
+// ---- small helpers
+static std::wstring widen(const char* s) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    std::wstring w(n, 0);
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, &w[0], n);
+    w.resize(n - 1);
+    return w;
+}
+static std::string to_utf8(const std::wstring& w) {
+    if (w.empty()) return "";
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], n, nullptr, nullptr);
+    return s;
+}
+static bool is_file(const std::wstring& path) {
+    const DWORD a = GetFileAttributesW(path.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+static bool read_file(const std::wstring& path, std::string& out, DWORD most = 64 << 20) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD size = GetFileSize(h, nullptr), got = 0;
+    if (size > most) size = most;
+    out.resize(size);
+    const bool ok = size == 0 || (ReadFile(h, &out[0], size, &got, nullptr) && got == size);
+    CloseHandle(h);
+    return ok;
+}
+static bool write_file(const std::wstring& path, const std::string& data) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD put = 0;
+    const bool ok = data.empty() || (WriteFile(h, data.data(), (DWORD)data.size(), &put, nullptr) && put == data.size());
+    CloseHandle(h);
+    return ok;
+}
+static bool save_setting(const wchar_t* name, const std::string& text) {
+    const std::wstring path = g_data + name, fresh = path + L".new";
+    return write_file(fresh, text) && MoveFileExW(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);  // whole or not at all
+}
+static std::string resource(int id) {
+    HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), (LPCWSTR)RT_RCDATA);
+    HGLOBAL g = r ? LoadResource(nullptr, r) : nullptr;
+    return g ? std::string((const char*)LockResource(g), SizeofResource(nullptr, r)) : "";
+}
+
+// ---- the two games
+enum State { MISSING, UNKNOWN_VERSION, READY, INSTALLED, OLD, IDLE };
+// OLD: another build of our DLL is there. IDLE: ours is there, but the game isn't the version it's for.
+struct Game {
+    const wchar_t* title;
+    const wchar_t* steam_folder;
+    const wchar_t* steam_id;
+    const ess::GameVersion* version;
+    int dll;            // the resource
+    const char* key;    // in games.txt, for a folder the user pointed to
+    std::wstring dir;   // where DarkSoulsII.exe is, trailing backslash; empty: not found
+    State state;
+    bool running;
+    ULONGLONG launched;  // when Launch was pressed, until the game is there
+};
+static Game g_games[2] = {
+    {L"DSII Scholar of the First Sin", L"Dark Souls II Scholar of the First Sin", L"335300", &ess::SCHOLAR, RES_X64, "scholar=", L"", MISSING, false, 0},
+    {L"DSII Vanilla", L"Dark Souls II", L"236430", &ess::ORIGINAL, RES_X86, "original=", L"", MISSING, false, 0},
+};
+
+// What the exe's header says: 64-bit or not, and its size in memory (versions.h). False: not a program.
+static bool exe_header(const std::wstring& path, bool* x64, uint32_t* size) {
+    std::string h;
+    if (!read_file(path, h, 4096) || h.size() < 0x40 || h.compare(0, 2, "MZ")) return false;
+    uint32_t pe;
+    memcpy(&pe, &h[0x3C], 4);
+    if (pe > h.size() || h.size() - pe < 24 + 60 || h.compare(pe, 4, std::string("PE\0\0", 4))) return false;
+    uint16_t magic;
+    memcpy(&magic, &h[pe + 24], 2);
+    memcpy(size, &h[pe + 24 + 56], 4);  // SizeOfImage, at the same place in both kinds
+    *x64 = magic == 0x20B;
+    return true;
+}
+static bool is_game(const std::wstring& dir, const Game& g) {
+    bool x64;
+    uint32_t size;
+    return exe_header(dir + EXE, &x64, &size) && x64 == g.version->x64;
+}
+
+static bool ours(const std::string& dll) { return dll.find(DLL_MARK) != std::string::npos; }
+
+static void look_at(Game& g) {
+    bool x64;
+    uint32_t size;
+    if (g.dir.empty() || !exe_header(g.dir + EXE, &x64, &size) || x64 != g.version->x64) {
+        g.state = MISSING;
+        return;
+    }
+    std::string there;
+    const bool have = read_file(g.dir + DLL, there) && ours(there);
+    if (size != g.version->image_size) g.state = have ? IDLE : UNKNOWN_VERSION;
+    else g.state = !have ? READY : there == resource(g.dll) ? INSTALLED : OLD;
+}
+
+// Steam's folders: its own, and the libraries listed in libraryfolders.vdf ("path"  "D:\\Games").
+static std::vector<std::wstring> steam_libraries() {
+    std::vector<std::wstring> out;
+    wchar_t path[MAX_PATH];
+    DWORD n = sizeof path;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, nullptr, path, &n) == ERROR_SUCCESS) {
+        std::wstring p = path;
+        for (wchar_t& c : p) if (c == L'/') c = L'\\';
+        out.push_back(p);
+    }
+    out.push_back(L"C:\\Program Files (x86)\\Steam");
+    std::string vdf;
+    if (!read_file(out[0] + L"\\steamapps\\libraryfolders.vdf", vdf)) return out;
+    for (size_t at = 0; (at = vdf.find("\"path\"", at)) != std::string::npos;) {
+        at = vdf.find('"', at + 6);
+        if (at == std::string::npos) break;
+        std::string p;
+        for (at++; at < vdf.size() && vdf[at] != '"'; at++) {
+            if (vdf[at] == '\\' && at + 1 < vdf.size()) at++;
+            p += vdf[at];
+        }
+        out.push_back(widen(p.c_str()));
+    }
+    return out;
+}
+
+static void find_games() {
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring here = exe;
+    here = here.substr(0, here.find_last_of(L"\\/") + 1);
+    std::string chosen;
+    read_file(g_data + L"games.txt", chosen);
+    const std::vector<std::wstring> libraries = steam_libraries();
+    for (Game& g : g_games) {
+        std::vector<std::wstring> places;
+        const size_t at = chosen.find(g.key);  // (each line: the key, then the folder)
+        if (at != std::string::npos) {
+            const size_t from = at + strlen(g.key);
+            places.push_back(widen(chosen.substr(from, chosen.find('\n', from) - from).c_str()));
+        }
+        places.push_back(here);
+        for (const std::wstring& l : libraries) places.push_back(l + L"\\steamapps\\common\\" + g.steam_folder + L"\\Game\\");
+        for (const std::wstring& p : places)
+            if (is_game(p, g)) {
+                g.dir = p;
+                break;
+            }
+        look_at(g);
+    }
+}
+static void save_chosen() {
+    std::string s;
+    for (const Game& g : g_games)
+        if (!g.dir.empty()) s += g.key + to_utf8(g.dir) + "\n";
+    save_setting(L"games.txt", s);
+}
+
+// Both games' exes have the same name: told apart by their folder.
+static void see_running() {
+    for (Game& g : g_games) g.running = false;
+    HANDLE h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (h == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof e;
+    for (BOOL ok = Process32FirstW(h, &e); ok; ok = Process32NextW(h, &e)) {
+        if (lstrcmpiW(e.szExeFile, EXE)) continue;
+        wchar_t path[MAX_PATH];
+        DWORD n = MAX_PATH;
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID);
+        const bool known = p && QueryFullProcessImageNameW(p, 0, path, &n);
+        if (p) CloseHandle(p);
+        for (Game& g : g_games)
+            if (!known || !lstrcmpiW(path, (g.dir + EXE).c_str())) g.running = true;  // can't tell: it may be either
+    }
+    CloseHandle(h);
+}
+
+// ---- in and out of the game's folder
+static std::wstring g_note;  // the line at the bottom
+static void note(const std::wstring& s) {
+    g_note = s;
+    InvalidateRect(g_wnd, nullptr, FALSE);
+}
+static const wchar_t* NO_WRITE = L"Couldn't change the game's folder. Right-click this app, choose Run as administrator and try again.";
+
+static void install(Game& g) {
+    const std::wstring dll = g.dir + DLL, kept = g.dir + KEPT, fresh = dll + L".new";
+    std::string there;
+    const bool other = is_file(dll) && !(read_file(dll, there) && ours(there));
+    if (other) {
+        const bool freecam = there.find("DS2 Freecam") != std::string::npos;
+        const std::wstring ask = freecam
+            ? L"DS2 Freecam is in this game's folder, and it already has these fixes.\n\nInstalling " + widen(APP_NAME) +
+                  L" turns DS2 Freecam off, until you press Remove here.\n\nInstall anyway?"
+            : L"Another mod's xinput1_3.dll is in this game's folder (Durazno, maybe). Only one can work at a time.\n\n"
+              L"The other one will be kept aside, and comes back when you press Remove here.\n\nInstall?";
+        if (MessageBoxW(g_wnd, ask.c_str(), widen(APP_NAME).c_str(), MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
+    }
+    const std::string data = resource(g.dll);
+    if (data.empty() || !write_file(fresh, data)) {
+        DeleteFileW(fresh.c_str());
+        note(NO_WRITE);
+        return;
+    }
+    const bool moved = !other || MoveFileExW(dll.c_str(), kept.c_str(), MOVEFILE_REPLACE_EXISTING);
+    if (!moved || !MoveFileExW(fresh.c_str(), dll.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        if (other && moved) MoveFileExW(kept.c_str(), dll.c_str(), 0);  // as it was
+        DeleteFileW(fresh.c_str());
+        note(NO_WRITE);
+        return;
+    }
+    note(other ? L"Installed. The xinput1_3.dll that was there is kept, and Remove puts it back."
+               : L"Installed. Start the game as usual; this window can be closed.");
+}
+
+static void uninstall(Game& g) {
+    const std::wstring dll = g.dir + DLL, kept = g.dir + KEPT;
+    if (!DeleteFileW(dll.c_str())) {
+        note(NO_WRITE);
+        return;
+    }
+    if (!is_file(kept)) note(L"Removed. The game is as it was.");
+    else if (MoveFileExW(kept.c_str(), dll.c_str(), 0)) note(L"Removed. The xinput1_3.dll that was there before is back.");
+    else note(L"Removed, but the earlier xinput1_3.dll couldn't be put back. It's still in the game's folder, under a longer name.");
+}
+
+static void ask_where(Game& g) {
+    wchar_t path[MAX_PATH] = L"";
+    OPENFILENAMEW o{};
+    o.lStructSize = sizeof o;
+    o.hwndOwner = g_wnd;
+    o.lpstrFilter = L"DarkSoulsII.exe\0DarkSoulsII.exe\0";
+    o.lpstrFile = path;
+    o.nMaxFile = MAX_PATH;
+    const std::wstring title = std::wstring(L"Where is DarkSoulsII.exe of ") + g.title + L"?";
+    o.lpstrTitle = title.c_str();
+    o.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+    if (!GetOpenFileNameW(&o)) return;
+    std::wstring dir = path;
+    dir = dir.substr(0, dir.find_last_of(L"\\/") + 1);
+    if (!is_game(dir, g)) {
+        note(std::wstring(L"That isn't ") + g.title + L".");
+        return;
+    }
+    g.dir = dir;
+    save_chosen();
+    note(L"");
+}
+
+static bool launch(const Game& g) {  // through Steam, as from its library; without Steam's link, the exe itself
+    const std::wstring link = std::wstring(L"steam://rungameid/") + g.steam_id;
+    if ((INT_PTR)ShellExecuteW(g_wnd, L"open", link.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32) return true;
+    return (INT_PTR)ShellExecuteW(g_wnd, L"open", (g.dir + EXE).c_str(), nullptr, g.dir.c_str(), SW_SHOWNORMAL) > 32;
+}
+
+// ---- the settings
+static ess::Deadzone g_dz;
+static ess::Fixes g_fixes;
+static bool g_dz_working, g_jump_working, g_offline_working;  // in place in a running game now
+
+static bool save_deadzone() {
+    char text[128];
+    ess::deadzone_format(g_dz, text, sizeof text);
+    return save_setting(L"deadzone.txt", text);
+}
+static bool save_fixes() {
+    char text[128];
+    ess::fixes_format(g_fixes, text, sizeof text);
+    return save_setting(L"fixes.txt", text);
+}
+static void load_settings() {
+    std::string s;
+    if (read_file(g_data + L"fixes.txt", s)) ess::fixes_parse(s.c_str(), &g_fixes);
+    if (read_file(g_data + L"deadzone.txt", s) && ess::deadzone_parse(s.c_str(), &g_dz)) return;
+    // The first time, the values of a Durazno in a game's folder are taken over, and on.
+    for (const Game& g : g_games) {
+        const std::wstring ini = g.dir + L"Durazno.INI";
+        if (g.dir.empty() || !is_file(ini)) continue;
+        const int dead = (int)GetPrivateProfileIntW(L"Controller0", L"L_Deadzone", 0, ini.c_str());  // in thousandths
+        const int anti = (int)GetPrivateProfileIntW(L"Controller0", L"L_AntiDeadzone", 0, ini.c_str());
+        if (anti <= 0) continue;
+        g_dz.on = true;
+        g_dz.dead = ess::deadzone_clamp((dead + 5) / 10);
+        g_dz.anti = ess::deadzone_clamp((anti + 5) / 10);
+        save_deadzone();
+        return;
+    }
+}
+static bool held_by_game(const wchar_t* signal) {
+    HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE, signal);
+    if (!h) return GetLastError() == ERROR_ACCESS_DENIED;
+    CloseHandle(h);
+    return true;
+}
+static void show_credits() {
+    const std::wstring path = g_data + L"credits.txt";
+    if (!write_file(path, resource(RES_CREDITS)) ||
+        ((INT_PTR)ShellExecuteW(g_wnd, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL) <= 32 &&
+         (INT_PTR)ShellExecuteW(g_wnd, L"open", L"notepad.exe", (L"\"" + path + L"\"").c_str(), nullptr, SW_SHOWNORMAL) <= 32))
+        note(L"Couldn't open the credits.");
+}
+
+// ---- the window, drawn by hand
+static const COLORREF BG = RGB(13, 13, 18), TEXT = RGB(236, 230, 214), DIM = RGB(170, 162, 145), ACCENT = RGB(222, 178, 92);
+static const COLORREF SEL = RGB(62, 52, 35), HOT = RGB(94, 77, 47), DOWN = RGB(45, 39, 29), LINE = RGB(51, 51, 55);
+static HFONT g_font, g_big;
+static HBRUSH g_bg;
+static int g_dpi = 96;
+static HWND g_hot;  // the button under the mouse
+
+static int px(int v) { return MulDiv(v, g_dpi, 96); }
+static const int MARGIN = 20, W = 480, ROW = 34, BUTTON_H = 30, BUTTON_W = 100, GAP = 8;
+static const int GAMES_TOP = 62, GAME_H = 50, GAMES_H = 2 * GAME_H;
+static const int DZ_TOP = GAMES_TOP + GAMES_H + 22, DZ_H = 3 * ROW + 4;
+static const int STEP_W = 34, VALUE_W = 56, STEP_X = MARGIN + W - 2 * STEP_W - VALUE_W;
+static const int FIX_TOP = DZ_TOP + DZ_H + 18, FIX_H = 5 * ROW + 4;
+static const int NOTE_TOP = FIX_TOP + FIX_H + 17, NOTE_H = 40, HEIGHT = NOTE_TOP + NOTE_H + 10;
+
+static void set_button(HWND b, const wchar_t* text, bool on) {
+    wchar_t now[64];
+    GetWindowTextW(b, now, 64);
+    if (lstrcmpW(now, text)) SetWindowTextW(b, text);
+    if (!!IsWindowEnabled(b) != on) EnableWindow(b, on);
+}
+static void refresh() {
+    const bool was[2] = {g_games[0].running, g_games[1].running};
+    see_running();
+    for (int i = 0; i < 2; i++) {
+        Game& g = g_games[i];
+        if (g.running || GetTickCount64() - g.launched > 60000) g.launched = 0;
+        const wchar_t* what = g.state == MISSING ? L"Find..." : g.state == INSTALLED || g.state == IDLE ? L"Remove"
+                              : g.state == OLD ? L"Update" : L"Install";
+        set_button(g_install[i], what, g.state == MISSING || (!g.running && g.state != UNKNOWN_VERSION));
+        set_button(g_launch[i], g.running ? L"Running" : g.launched ? L"Starting..." : L"Launch", g.state != MISSING && !g.running && !g.launched);
+    }
+    set_button(g_dz_on, g_dz.on ? L"Turn off" : L"Turn on", true);
+    for (int i = 0; i < 4; i++) {
+        const int v = i < 2 ? g_dz.dead : g_dz.anti;
+        set_button(g_dz_step[i], i % 2 ? L"+" : L"-", i % 2 ? v < ess::DEADZONE_MAX : v > 0);
+    }
+    const bool on[5] = {g_fixes.jump, g_fixes.logos, g_fixes.offline, g_fixes.menu, g_fixes.clicks};
+    for (int i = 0; i < 5; i++) set_button(g_fix[i], on[i] ? L"Turn off" : L"Turn on", true);
+    set_button(g_credits, L"Credits", true);
+    const bool dz = held_by_game(DEADZONE_SIGNAL), jump = held_by_game(JUMPFIX_SIGNAL), offline = held_by_game(OFFLINE_SIGNAL);
+    if (dz != g_dz_working || jump != g_jump_working || offline != g_offline_working || was[0] != g_games[0].running || was[1] != g_games[1].running)
+        InvalidateRect(g_wnd, nullptr, FALSE);
+    g_dz_working = dz;
+    g_jump_working = jump;
+    g_offline_working = offline;
+}
+static void look_again() {  // at the games' folders
+    for (Game& g : g_games) look_at(g);
+    refresh();
+    InvalidateRect(g_wnd, nullptr, FALSE);
+}
+
+static void draw_text(HDC dc, HFONT f, COLORREF c, const std::wstring& s, RECT rc, UINT how) {
+    SelectObject(dc, f);
+    SetTextColor(dc, c);
+    DrawTextW(dc, s.c_str(), -1, &rc, how | DT_NOPREFIX);
+}
+static void draw_box(HDC dc, const RECT& rc, COLORREF fill, COLORREF edge, int round) {
+    HBRUSH b = CreateSolidBrush(fill);
+    HPEN p = CreatePen(PS_SOLID, 1, edge);
+    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, p);
+    RoundRect(dc, rc.left, rc.top, rc.right, rc.bottom, round, round);
+    SelectObject(dc, ob);
+    SelectObject(dc, op);
+    DeleteObject(b);
+    DeleteObject(p);
+}
+
+static std::wstring game_line(const Game& g) {
+    const std::wstring v = widen(g.version->version);
+    switch (g.state) {
+    case MISSING: return L"Not found on this PC";
+    case UNKNOWN_VERSION: return L"Only version " + v + L" is supported";
+    case READY: return v + L", not installed";
+    case INSTALLED: return v + L", installed";
+    case OLD: return v + L", another build installed";
+    default: return L"Idle: it needs version " + v;
+    }
+}
+
+static void paint(HWND w) {
+    PAINTSTRUCT ps;
+    HDC screen = BeginPaint(w, &ps);
+    RECT all;
+    GetClientRect(w, &all);
+    HDC dc = CreateCompatibleDC(screen);
+    HBITMAP bmp = CreateCompatibleBitmap(screen, all.right, all.bottom);
+    HGDIOBJ was_bmp = SelectObject(dc, bmp), was_font = SelectObject(dc, g_font);
+    FillRect(dc, &all, g_bg);
+    SetBkMode(dc, TRANSPARENT);
+    const int l = px(MARGIN), r = px(MARGIN + W);
+    const UINT LINE1 = DT_SINGLELINE | DT_VCENTER;
+
+    draw_text(dc, g_big, ACCENT, widen(APP_NAME), {l, px(14), r, px(46)}, LINE1);
+    SIZE name{};  // (g_big is still selected)
+    GetTextExtentPoint32W(dc, widen(APP_NAME).c_str(), (int)strlen(APP_NAME), &name);
+    draw_text(dc, g_font, DIM, widen(APP_VERSION), {l + name.cx + px(14), px(18), r, px(46)}, LINE1);
+    HPEN line = CreatePen(PS_SOLID, 1, LINE);
+    HGDIOBJ was_pen = SelectObject(dc, line);
+    for (int y : {DZ_TOP - 11, FIX_TOP - 11, NOTE_TOP - 9}) MoveToEx(dc, l, px(y), nullptr), LineTo(dc, r, px(y));
+    SelectObject(dc, was_pen);
+    DeleteObject(line);
+
+    auto lamp = [&](int top, int height, bool lit) {  // a dot, filled when it's on
+        const int mid = px(top) + px(height) / 2;
+        draw_box(dc, {l, mid - px(4), l + px(9), mid - px(4) + px(9)}, lit ? ACCENT : BG, lit ? ACCENT : DIM, px(9));
+    };
+    for (int i = 0; i < 2; i++) {
+        const Game& g = g_games[i];
+        const int top = GAMES_TOP + i * GAME_H, right = px(MARGIN + W - 2 * BUTTON_W - GAP);
+        const bool in = g.state == INSTALLED;
+        lamp(top, 20, in);
+        draw_text(dc, g_font, in ? TEXT : DIM, g.title, {l + px(18), px(top), right, px(top + 20)}, LINE1);
+        draw_text(dc, g_font, DIM, game_line(g), {l + px(18), px(top + 20), right, px(top + 40)}, LINE1);
+    }
+
+    const bool running = g_games[0].running || g_games[1].running;
+    auto state = [&](bool lit, bool working) { return std::wstring(!lit ? L" off" : working ? L" on, working in game" : running ? L" on, not in game yet" : L" on"); };
+    auto row = [&](int top, int i, bool lit, const std::wstring& text) {
+        lamp(top + i * ROW, BUTTON_H, lit);
+        draw_text(dc, g_font, lit ? TEXT : DIM, text, {l + px(18), px(top + i * ROW), r, px(top + i * ROW + BUTTON_H)}, LINE1);
+    };
+    row(DZ_TOP, 0, g_dz.on, L"Stick deadzone" + state(g_dz.on, g_dz_working));
+    const wchar_t* names[2] = {L"Deadzone", L"Anti-deadzone (linear)"};
+    for (int i = 0; i < 2; i++) {
+        RECT rc{l + px(18), px(DZ_TOP + (i + 1) * ROW), r, px(DZ_TOP + (i + 1) * ROW + BUTTON_H)};
+        draw_text(dc, g_font, DIM, names[i], rc, LINE1);
+        rc.left = px(STEP_X + STEP_W);
+        rc.right = rc.left + px(VALUE_W);
+        draw_text(dc, g_font, g_dz.on ? TEXT : DIM, std::to_wstring(i ? g_dz.anti : g_dz.dead) + L"%", rc, LINE1 | DT_CENTER);
+    }
+    row(FIX_TOP, 0, g_fixes.jump, L"Baby jump fix" + state(g_fixes.jump, g_jump_working));
+    row(FIX_TOP, 1, g_fixes.logos, g_fixes.logos ? L"Startup logos skipped" : L"Startup logos shown");
+    row(FIX_TOP, 2, g_fixes.offline,
+        !g_fixes.offline ? L"Game goes online with Steam" : g_offline_working ? L"Game starts offline, working in game" : L"Game starts offline");
+    row(FIX_TOP, 3, g_fixes.menu, g_fixes.menu ? L"Faster menu on" : L"Faster menu off");
+    row(FIX_TOP, 4, g_fixes.clicks, g_fixes.clicks ? L"No double-click on" : L"No double-click off");
+
+    draw_text(dc, g_font, TEXT, g_note.empty() ? L"The settings are for both games, and work with this window closed." : g_note,
+              {l, px(NOTE_TOP), r, px(NOTE_TOP + NOTE_H)}, DT_WORDBREAK);
+
+    BitBlt(screen, 0, 0, all.right, all.bottom, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, was_font);
+    SelectObject(dc, was_bmp);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    EndPaint(w, &ps);
+}
+
+static void draw_button(const DRAWITEMSTRUCT& d) {
+    const bool off = d.itemState & ODS_DISABLED, down = d.itemState & ODS_SELECTED, big = d.CtlID >= ID_INSTALL && d.CtlID <= ID_INSTALL2;
+    const bool focus = (d.itemState & ODS_FOCUS) && !(d.itemState & ODS_NOFOCUSRECT);
+    FillRect(d.hDC, &d.rcItem, g_bg);
+    draw_box(d.hDC, d.rcItem, off ? BG : down ? DOWN : g_hot == d.hwndItem ? HOT : big ? SEL : BG,
+             off ? LINE : big || focus || g_hot == d.hwndItem ? ACCENT : LINE, px(8));
+    wchar_t text[64];
+    GetWindowTextW(d.hwndItem, text, 64);
+    SetBkMode(d.hDC, TRANSPARENT);
+    HGDIOBJ was = SelectObject(d.hDC, g_font);
+    draw_text(d.hDC, g_font, off ? DIM : big ? ACCENT : TEXT, text, d.rcItem, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    SelectObject(d.hDC, was);
+}
+
+static WNDPROC g_button_proc;
+static LRESULT CALLBACK button_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {  // a button that knows the mouse is on it
+    if (m == WM_MOUSEMOVE && g_hot != w) {
+        g_hot = w;
+        TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, w, 0};
+        TrackMouseEvent(&t);
+        InvalidateRect(w, nullptr, FALSE);
+    } else if (m == WM_MOUSELEAVE && g_hot == w) {
+        g_hot = nullptr;
+        InvalidateRect(w, nullptr, FALSE);
+    }
+    return CallWindowProcW(g_button_proc, w, m, wp, lp);
+}
+
+static void pressed(int id) {
+    if (id == ID_INSTALL || id == ID_INSTALL2) {
+        Game& g = g_games[id - ID_INSTALL];
+        look_at(g);  // it may have changed since it was drawn
+        see_running();
+        if (g.state == MISSING) ask_where(g);
+        else if (g.running) note(L"Close the game first.");
+        else if (g.state == INSTALLED || g.state == IDLE) uninstall(g);
+        else if (g.state != UNKNOWN_VERSION) install(g);
+        look_again();
+    } else if (id == ID_LAUNCH || id == ID_LAUNCH2) {
+        Game& g = g_games[id - ID_LAUNCH];
+        if (launch(g)) g.launched = GetTickCount64(), note(L"");
+        else note(L"Couldn't start the game. Start it from Steam.");
+    } else if (id >= ID_DZ_ON && id <= ID_ANTI_MORE) {
+        if (id == ID_DZ_ON) {
+            g_dz.on = !g_dz.on;
+        } else {
+            int& v = id <= ID_DEAD_MORE ? g_dz.dead : g_dz.anti;
+            v = ess::deadzone_clamp(v + (id == ID_DEAD_MORE || id == ID_ANTI_MORE ? 1 : -1));
+        }
+        note(save_deadzone() ? L"" : L"Couldn't save the deadzone.");
+    } else if (id >= ID_JUMP && id <= ID_CLICKS) {
+        bool* const all[5] = {&g_fixes.jump, &g_fixes.logos, &g_fixes.offline, &g_fixes.menu, &g_fixes.clicks};
+        bool& on = *all[id - ID_JUMP];
+        on = !on;
+        note(!save_fixes() ? L"Couldn't save the setting."
+             : id == ID_CLICKS ? (on ? L"Mouse clicks count at once. Actions on a double click no longer work: put them on another key in the game." : L"")
+             : id == ID_JUMP || !(g_games[0].running || g_games[1].running) ? L""
+             : id == ID_MENU ? L"That counts from the next title screen." : L"That counts from the next time the game starts.");
+    } else if (id == ID_CREDITS) {
+        show_credits();
+    }
+    refresh();
+}
+
+static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+    case WM_COMMAND: pressed(LOWORD(wp)); break;
+    case WM_DRAWITEM: draw_button(*(const DRAWITEMSTRUCT*)lp); return TRUE;
+    case WM_TIMER: refresh(); break;
+    case WM_ACTIVATE:
+        if (LOWORD(wp) != WA_INACTIVE && g_credits) look_again();
+        return DefWindowProcW(w, m, wp, lp);
+    case WM_ERASEBKGND: return 1;  // paint() covers everything
+    case WM_PAINT: paint(w); break;
+    case WM_DESTROY: PostQuitMessage(0); break;
+    default: return DefWindowProcW(w, m, wp, lp);
+    }
+    return 0;
+}
+
+static void dark_title_bar() {  // Windows 10 2004 and later; from Windows 11 on also in our own colours
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    if (!dwm) return;
+    auto set = (HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD))(void*)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    if (!set) return;
+    BOOL dark = TRUE;
+    set(g_wnd, 20, &dark, sizeof dark);  // DWMWA_USE_IMMERSIVE_DARK_MODE
+    set(g_wnd, 35, &BG, sizeof BG);      // DWMWA_CAPTION_COLOR
+    set(g_wnd, 36, &DIM, sizeof DIM);    // DWMWA_TEXT_COLOR
+}
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
+    SetProcessDPIAware();  // sharp text on a scaled screen
+    static const wchar_t* CLASS = L"DS2EssentialsApp";
+    if (HWND open = FindWindowW(CLASS, nullptr)) {  // already open: that one
+        ShowWindow(open, SW_RESTORE);
+        SetForegroundWindow(open);
+        return 0;
+    }
+    wchar_t local[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+    if (!n || n >= MAX_PATH - 32) n = GetTempPathW(MAX_PATH, local);  // as the DLL does (src/log.cpp)
+    if (n && (local[n - 1] == L'\\' || local[n - 1] == L'/')) local[n - 1] = 0;
+    g_data = std::wstring(local) + L"\\" APP_FOLDER L"\\";
+    CreateDirectoryW(g_data.c_str(), nullptr);
+    find_games();
+    load_settings();
+
+    HDC dc = GetDC(nullptr);
+    g_dpi = GetDeviceCaps(dc, LOGPIXELSY);
+    ReleaseDC(nullptr, dc);
+    DWORD fonts = 0;
+    const wchar_t* face = AddFontMemResourceEx((void*)UI_FONT, sizeof UI_FONT, nullptr, &fonts) && fonts ? L"DS2 Freecam UI" : L"Consolas";
+    auto font = [&](int size) {
+        return CreateFontW(-px(size), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                           CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, face);
+    };
+    g_font = font(15);
+    g_big = font(24);
+    g_bg = CreateSolidBrush(BG);
+
+    WNDCLASSEXW wc{sizeof wc};
+    wc.lpfnWndProc = wndproc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.hbrBackground = g_bg;
+    wc.lpszClassName = CLASS;
+    auto icon = [&](int w, int h) {  // app.ico; the exact size, so Windows doesn't shrink a bigger one
+        return (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(w), GetSystemMetrics(h), 0);
+    };
+    wc.hIcon = icon(SM_CXICON, SM_CYICON);
+    wc.hIconSm = icon(SM_CXSMICON, SM_CYSMICON);
+    RegisterClassExW(&wc);
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    RECT rc{0, 0, px(2 * MARGIN + W), px(HEIGHT)}, area{};
+    AdjustWindowRect(&rc, style, FALSE);
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    const int ww = rc.right - rc.left, wh = rc.bottom - rc.top;
+    const int x = area.left + (area.right - area.left - ww) / 2, y = area.top + (area.bottom - area.top - wh) / 2;
+    g_wnd = CreateWindowW(CLASS, widen(APP_NAME " " APP_VERSION).c_str(), style, x < area.left ? area.left : x, y < area.top ? area.top : y,
+                          ww, wh, nullptr, nullptr, inst, nullptr);
+    dark_title_bar();
+    auto button = [&](int bx, int by, int bw, int id) {
+        HWND h = CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, px(bx), px(by), px(bw), px(BUTTON_H),
+                               g_wnd, (HMENU)(INT_PTR)id, inst, nullptr);
+        g_button_proc = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)button_proc);
+        return h;
+    };
+    const int right = MARGIN + W;
+    for (int i = 0; i < 2; i++) {
+        g_install[i] = button(right - 2 * BUTTON_W - GAP, GAMES_TOP + i * GAME_H + 5, BUTTON_W, ID_INSTALL + i);
+        g_launch[i] = button(right - BUTTON_W, GAMES_TOP + i * GAME_H + 5, BUTTON_W, ID_LAUNCH + i);
+    }
+    g_dz_on = button(right - BUTTON_W, DZ_TOP, BUTTON_W, ID_DZ_ON);
+    for (int i = 0; i < 4; i++) g_dz_step[i] = button(i % 2 ? right - STEP_W : STEP_X, DZ_TOP + (1 + i / 2) * ROW, STEP_W, ID_DEAD_LESS + i);
+    for (int i = 0; i < 5; i++) g_fix[i] = button(right - BUTTON_W, FIX_TOP + i * ROW, BUTTON_W, ID_JUMP + i);
+    g_credits = button(right - BUTTON_W, 15, BUTTON_W, ID_CREDITS);
+    look_again();
+    if (g_games[0].state == MISSING && g_games[1].state == MISSING) note(L"No Dark Souls II found. Press Find... and choose the game's DarkSoulsII.exe.");
+    SetTimer(g_wnd, ID_TIMER, 2000, nullptr);
+    ShowWindow(g_wnd, show);
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (!IsDialogMessageW(g_wnd, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    return 0;
+}

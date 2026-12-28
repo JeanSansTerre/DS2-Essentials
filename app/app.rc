@@ -1,0 +1,4 @@
+1 ICON "app.ico"
+10 RCDATA "x64.dll"
+11 RCDATA "x86.dll"
+12 RCDATA "credits.txt"

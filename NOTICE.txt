@@ -1,0 +1,22 @@
+DS2 Essentials
+By JeanSansTerre, made with Claude by Anthropic. Apache License, Version 2.0 (LICENSE.txt).
+
+It stands on the work of others:
+
+Baby jump fix and startup logo skip: based on the Baby Jump mods by pseudostripy, with the original
+fix by B3LYP and the logo skip by r3sus (MIT).
+  https://github.com/pseudostripy/bbj_mod_sotfs   https://github.com/pseudostripy/bbj_mod
+
+Faster menu and no double-click: based on Faster Menu and Disable Double Click in SilkySouls2 by Shilkey (borgCode) (MIT).
+  https://github.com/borgCode/SilkySouls2
+
+DS2 Photo Mode
+Original creator: reeleese.
+Developed alongside AI (Claude by Anthropic), directed and tested by reeleese. (Apache-2.0)
+Changed here: only its controller DLL and log are left, reworked, and the fixes are added.
+  https://github.com/reeleese/DS2-Photo-Mode
+
+Stick deadzone: works the way Durazno does; none of Durazno's code is in here.
+
+MinHook by Tsuda Kageyu (BSD-2-Clause).   https://github.com/TsudaKageyu/minhook
+ProggyForever font, from Dear ImGui (MIT).   https://github.com/ocornut/imgui
