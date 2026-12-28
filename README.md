@@ -37,6 +37,10 @@ else you had on a double click, its own key in the game's key settings, or turn 
 
 The window can be closed: the fixes keep working without it. To undo everything, press **Remove**.
 
+**Updates:** when it opens, the app asks GitHub whether a newer version is out, and sends nothing about you or your games. If there
+is one, an **Update app** button appears. Press it with the game closed, and the app updates itself and the games it's installed in.
+Nothing is downloaded until you press it, and without internet the app works as usual.
+
 Windows may say "Windows protected your PC", because the app isn't signed. Press **More info**, then **Run anyway**, if you trust
 where you got it.
 
@@ -49,7 +53,8 @@ Something wrong? The log is `%LOCALAPPDATA%\ds2-essentials\log.txt`.
 
 ## Building it
 
-On Linux, with bash and [uv](https://docs.astral.sh/uv/): `APP_VERSION=1.0.0 ./build.sh`. It leaves the app and the zip in `dist`.
+On Linux, with bash and [uv](https://docs.astral.sh/uv/): `APP_VERSION=1.0.1 ./build.sh`. It leaves the app and the zip in `dist`.
+A release is tagged `v1.0.1` and has that zip under the name it was given: the app looks for its updates there.
 `tests/run.sh` runs the quick checks. `tests/standin` checks the fixes inside the code of your own copy of the game, under Wine.
 
 ## Thanks

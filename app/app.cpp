@@ -1,7 +1,10 @@
 // The app: a small window that puts the mod (src/, an xinput1_3.dll) in the game's folder or takes it
 // out again, for Scholar of the First Sin and the original Dark Souls II, starts the game, and sets the
-// stick deadzone and the fixes. Both DLLs are inside this exe, so it's all there is to download, and it
-// never goes on the internet. The games work the same with it closed.
+// stick deadzone and the fixes. Both DLLs are inside this exe, so it's all there is to download. The
+// games work the same with it closed.
+//
+// When it opens it asks GitHub for the newest release, and nothing else. If that's newer, there's a button to
+// update; nothing is downloaded before it's pressed.
 //
 // The settings are files in %LOCALAPPDATA%\ds2-essentials\ (src/deadzone.h, src/fixes.h) that the DLL
 // reads; both games share them. While a fix is in place in a running game the DLL holds a named mutex,
@@ -17,23 +20,26 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
+#include <winhttp.h>
 #include <string>
 #include <vector>
 #include "uifont.h"
+#include "update.h"
 #include "../src/deadzone.h"
 #include "../src/fixes.h"
 #include "../src/name.h"
 #include "../src/versions.h"
 
 enum { ID_INSTALL = 101, ID_INSTALL2, ID_LAUNCH, ID_LAUNCH2, ID_DZ_ON, ID_DEAD_LESS, ID_DEAD_MORE, ID_ANTI_LESS, ID_ANTI_MORE,
-       ID_JUMP, ID_LOGOS, ID_OFFLINE, ID_MENU, ID_CLICKS, ID_CREDITS, ID_TIMER };
+       ID_JUMP, ID_LOGOS, ID_OFFLINE, ID_MENU, ID_CLICKS, ID_CREDITS, ID_UPDATE, ID_TIMER };
+enum { NEWER_FOUND = WM_APP + 1, NEWER_HERE };  // from the threads that ask GitHub; lParam: a std::string, ours to delete
 enum { RES_X64 = 10, RES_X86, RES_CREDITS };
 
 static const wchar_t* DLL = L"xinput1_3.dll";
 static const wchar_t* KEPT = L"xinput1_3.dll.before-ds2-essentials";  // another mod's, put back by Remove
 static const wchar_t* EXE = L"DarkSoulsII.exe";
 
-static HWND g_wnd, g_install[2], g_launch[2], g_dz_on, g_dz_step[4], g_fix[5], g_credits;
+static HWND g_wnd, g_install[2], g_launch[2], g_dz_on, g_dz_step[4], g_fix[5], g_credits, g_update;
 static std::wstring g_data;  // the settings folder, trailing backslash
 
 // ---- small helpers
@@ -293,6 +299,155 @@ static bool launch(const Game& g) {  // through Steam, as from its library; with
     return (INT_PTR)ShellExecuteW(g_wnd, L"open", (g.dir + EXE).c_str(), nullptr, g.dir.c_str(), SW_SHOWNORMAL) > 32;
 }
 
+// ---- the app's own update
+#ifndef RELEASES  // another address only for trying it out
+#define RELEASES L"https://github.com/JeanSansTerre/DS2-Essentials/releases/"
+#endif
+static std::string g_newer;  // the version that's out, if it's newer than this one
+static bool g_updating;
+
+// An empty body: it didn't work. With `sent_to`, it only asks where the address leads.
+static std::string http_get(const std::wstring& url, std::string* sent_to = nullptr) {
+    std::string body;
+    URL_COMPONENTS u{};
+    wchar_t host[256], path[2048];
+    u.dwStructSize = sizeof u;
+    u.lpszHostName = host, u.dwHostNameLength = 256;
+    u.lpszUrlPath = path, u.dwUrlPathLength = 2048;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &u)) return body;
+    HINTERNET s = WinHttpOpen(L"DS2 Essentials", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+    if (!s) s = WinHttpOpen(L"DS2 Essentials", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr, nullptr, 0);  // before Windows 8.1
+    if (s) WinHttpSetTimeouts(s, 10000, 10000, 20000, 20000);
+    HINTERNET c = s ? WinHttpConnect(s, host, u.nPort, 0) : nullptr;
+    HINTERNET q = c ? WinHttpOpenRequest(c, L"GET", path, nullptr, nullptr, nullptr, u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : nullptr;
+    DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    if (q && sent_to) WinHttpSetOption(q, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof never);
+    if (q && WinHttpSendRequest(q, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) && WinHttpReceiveResponse(q, nullptr)) {
+        DWORD code = 0, n = sizeof code;
+        WinHttpQueryHeaders(q, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &code, &n, nullptr);
+        wchar_t to[2048];
+        n = sizeof to;
+        if (sent_to && WinHttpQueryHeaders(q, WINHTTP_QUERY_LOCATION, nullptr, to, &n, nullptr)) *sent_to = to_utf8(to);
+        while (!sent_to && code == 200) {
+            DWORD there = 0, got = 0;
+            const size_t at = body.size();
+            if (!WinHttpQueryDataAvailable(q, &there)) body.clear();
+            if (!there || at + there > (64 << 20)) break;
+            body.resize(at + there);
+            if (!WinHttpReadData(q, &body[at], there, &got)) got = 0;
+            body.resize(at + got);
+            if (!got) break;  // cut off: the zip's checksum tells
+        }
+    }
+    if (q) WinHttpCloseHandle(q);
+    if (c) WinHttpCloseHandle(c);
+    if (s) WinHttpCloseHandle(s);
+    return body;
+}
+static void tell_window(UINT what, const std::string& s) {
+    std::string* p = new std::string(s);
+    if (!PostMessageW(g_wnd, what, 0, (LPARAM)p)) delete p;
+}
+static DWORD WINAPI look_for_newer(void*) {  // says nothing if it can't find out
+    std::string to;
+    http_get(RELEASES L"latest", &to);
+    const std::string v = ess::version_in_address(to);
+    if (ess::version_newer(v, APP_VERSION)) tell_window(NEWER_FOUND, v);
+    return 0;
+}
+static DWORD WINAPI download_newer(void* version) {  // answers with the new app, or nothing if anything is off
+    std::string* v = (std::string*)version;
+    const std::wstring w = widen(v->c_str());
+    std::string app = ess::unzip_only(http_get(RELEASES L"download/v" + w + L"/DS2-Essentials-" + w + L".zip"));
+    if (app.compare(0, 2, "MZ") || app.find(APP_NAME " " + *v + " " DLL_MARK) == std::string::npos) app.clear();
+    tell_window(NEWER_HERE, app);
+    delete v;
+    return 0;
+}
+static void in_background(LPTHREAD_START_ROUTINE what, void* with) {
+    if (HANDLE t = CreateThread(nullptr, 0, what, with, 0, nullptr)) CloseHandle(t);
+}
+static bool game_open() {
+    see_running();
+    return g_games[0].running || g_games[1].running;
+}
+static const wchar_t* CLOSE_GAME = L"Close the game first, then press Update app.";
+
+static std::wstring this_exe() {
+    wchar_t exe[MAX_PATH] = L"";
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    return exe;
+}
+// The new app takes this one's place under the same name and starts; it then updates the games' folders
+// (after_update). If a step fails, or the new one doesn't come up, this one goes back to its place and stays.
+static const wchar_t* STARTED = L"Local\\DS2EssentialsStarted";  // set by the new one
+static void become(const std::string& app) {
+    const std::wstring exe = this_exe(), fresh = exe + L".new", old = exe + L".old";
+    const wchar_t* failed = L"Couldn't update the app here, so nothing was changed. Move it to another folder and try again.";
+    if (app.empty()) return note(L"Couldn't download the new version, so nothing was changed. Try again later.");
+    if (game_open()) return note(CLOSE_GAME);
+    if (!write_file(fresh, app)) {
+        DeleteFileW(fresh.c_str());
+        return note(failed);
+    }
+    // A running program can't be written over, but it can be renamed.
+    if (!MoveFileExW(exe.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(fresh.c_str());
+        return note(failed);
+    }
+    PROCESS_INFORMATION p{};
+    STARTUPINFOW s{};
+    s.cb = sizeof s;
+    std::wstring line = L"\"" + exe + L"\" --updated " + std::to_wstring(GetCurrentProcessId());
+    HANDLE started = CreateEventW(nullptr, TRUE, FALSE, STARTED);
+    bool up = false;
+    if (started && MoveFileExW(fresh.c_str(), exe.c_str(), 0) && CreateProcessW(exe.c_str(), &line[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &s, &p)) {
+        const HANDLE either[2] = {started, p.hProcess};
+        up = WaitForMultipleObjects(2, either, FALSE, 20000) == WAIT_OBJECT_0;
+        if (up) AllowSetForegroundWindow(p.dwProcessId);
+        else TerminateProcess(p.hProcess, 1), WaitForSingleObject(p.hProcess, 5000);
+        CloseHandle(p.hThread);
+        CloseHandle(p.hProcess);
+    }
+    if (started) CloseHandle(started);
+    if (!up) {
+        const bool back = MoveFileExW(old.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING);
+        DeleteFileW(fresh.c_str());
+        return note(back ? failed : L"Couldn't update. This app's file now ends in .old: take that off its name to get it back.");
+    }
+    DestroyWindow(g_wnd);
+}
+// Before the window. True: this is the new version, just started by the old one, which is closed by now.
+static bool just_updated(const wchar_t* line) {
+    const std::wstring mark = L"--updated ";
+    const bool yes = !std::wstring(line).compare(0, mark.size(), mark);
+    if (yes) {
+        HANDLE old = OpenProcess(SYNCHRONIZE, FALSE, wcstoul(line + mark.size(), nullptr, 10));
+        if (HANDLE started = OpenEventW(EVENT_MODIFY_STATE, FALSE, STARTED)) {
+            SetEvent(started);
+            CloseHandle(started);
+        }
+        if (old) {
+            WaitForSingleObject(old, 15000);
+            CloseHandle(old);
+        }
+    }
+    const std::wstring old = this_exe() + L".old";
+    for (int i = 0; is_file(old) && !DeleteFileW(old.c_str()) && yes && i < 20; i++) Sleep(100);
+    return yes;
+}
+static void after_update() {  // where our DLL already is
+    bool all = true;
+    const bool open = game_open();
+    for (Game& g : g_games) {
+        if (g.state != OLD) continue;
+        if (!open) install(g);
+        look_at(g);
+        all = all && g.state == INSTALLED;
+    }
+    note(L"Updated to version " + widen(APP_VERSION) + (all ? L"." : L". Close the game and press Update next to it, to finish there too."));
+}
+
 // ---- the settings
 static ess::Deadzone g_dz;
 static ess::Fixes g_fixes;
@@ -381,6 +536,8 @@ static void refresh() {
     const bool on[5] = {g_fixes.jump, g_fixes.logos, g_fixes.offline, g_fixes.menu, g_fixes.clicks};
     for (int i = 0; i < 5; i++) set_button(g_fix[i], on[i] ? L"Turn off" : L"Turn on", true);
     set_button(g_credits, L"Credits", true);
+    set_button(g_update, g_updating ? L"Updating..." : L"Update app", !g_updating);
+    if (!!(GetWindowLongW(g_update, GWL_STYLE) & WS_VISIBLE) == g_newer.empty()) ShowWindow(g_update, g_newer.empty() ? SW_HIDE : SW_SHOWNA);
     const bool dz = held_by_game(DEADZONE_SIGNAL), jump = held_by_game(JUMPFIX_SIGNAL), offline = held_by_game(OFFLINE_SIGNAL);
     if (dz != g_dz_working || jump != g_jump_working || offline != g_offline_working || was[0] != g_games[0].running || was[1] != g_games[1].running)
         InvalidateRect(g_wnd, nullptr, FALSE);
@@ -480,7 +637,9 @@ static void paint(HWND w) {
     row(FIX_TOP, 3, g_fixes.menu, g_fixes.menu ? L"Faster menu on" : L"Faster menu off");
     row(FIX_TOP, 4, g_fixes.clicks, g_fixes.clicks ? L"No double-click on" : L"No double-click off");
 
-    draw_text(dc, g_font, TEXT, g_note.empty() ? L"The settings are for both games, and work with this window closed." : g_note,
+    draw_text(dc, g_font, TEXT,
+              !g_note.empty() ? g_note : g_newer.empty() ? L"The settings are for both games, and work with this window closed."
+                              : L"Version " + widen(g_newer.c_str()) + L" of this app is out. Press Update app to get it; your settings stay.",
               {l, px(NOTE_TOP), r, px(NOTE_TOP + NOTE_H)}, DT_WORDBREAK);
 
     BitBlt(screen, 0, 0, all.right, all.bottom, dc, 0, 0, SRCCOPY);
@@ -492,7 +651,7 @@ static void paint(HWND w) {
 }
 
 static void draw_button(const DRAWITEMSTRUCT& d) {
-    const bool off = d.itemState & ODS_DISABLED, down = d.itemState & ODS_SELECTED, big = d.CtlID >= ID_INSTALL && d.CtlID <= ID_INSTALL2;
+    const bool off = d.itemState & ODS_DISABLED, down = d.itemState & ODS_SELECTED, big = (d.CtlID >= ID_INSTALL && d.CtlID <= ID_INSTALL2) || d.CtlID == ID_UPDATE;
     const bool focus = (d.itemState & ODS_FOCUS) && !(d.itemState & ODS_NOFOCUSRECT);
     FillRect(d.hDC, &d.rcItem, g_bg);
     draw_box(d.hDC, d.rcItem, off ? BG : down ? DOWN : g_hot == d.hwndItem ? HOT : big ? SEL : BG,
@@ -551,6 +710,14 @@ static void pressed(int id) {
              : id == ID_MENU ? L"That counts from the next title screen." : L"That counts from the next time the game starts.");
     } else if (id == ID_CREDITS) {
         show_credits();
+    } else if (id == ID_UPDATE && !g_updating && !g_newer.empty()) {
+        if (game_open()) {
+            note(CLOSE_GAME);
+        } else {
+            g_updating = true;
+            note(L"Downloading version " + widen(g_newer.c_str()) + L"...");
+            in_background(download_newer, new std::string(g_newer));
+        }
     }
     refresh();
 }
@@ -563,6 +730,15 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_ACTIVATE:
         if (LOWORD(wp) != WA_INACTIVE && g_credits) look_again();
         return DefWindowProcW(w, m, wp, lp);
+    case NEWER_FOUND:
+    case NEWER_HERE: {
+        std::string* s = (std::string*)lp;
+        if (m == NEWER_FOUND) g_newer = *s;
+        else g_updating = false, become(*s);
+        delete s;
+        if (IsWindow(w)) refresh(), InvalidateRect(w, nullptr, FALSE);
+        break;
+    }
     case WM_ERASEBKGND: return 1;  // paint() covers everything
     case WM_PAINT: paint(w); break;
     case WM_DESTROY: PostQuitMessage(0); break;
@@ -582,8 +758,9 @@ static void dark_title_bar() {  // Windows 10 2004 and later; from Windows 11 on
     set(g_wnd, 36, &DIM, sizeof DIM);    // DWMWA_TEXT_COLOR
 }
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR line, int show) {
     SetProcessDPIAware();  // sharp text on a scaled screen
+    const bool updated = just_updated(line);
     static const wchar_t* CLASS = L"DS2EssentialsApp";
     if (HWND open = FindWindowW(CLASS, nullptr)) {  // already open: that one
         ShowWindow(open, SW_RESTORE);
@@ -648,10 +825,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     for (int i = 0; i < 4; i++) g_dz_step[i] = button(i % 2 ? right - STEP_W : STEP_X, DZ_TOP + (1 + i / 2) * ROW, STEP_W, ID_DEAD_LESS + i);
     for (int i = 0; i < 5; i++) g_fix[i] = button(right - BUTTON_W, FIX_TOP + i * ROW, BUTTON_W, ID_JUMP + i);
     g_credits = button(right - BUTTON_W, 15, BUTTON_W, ID_CREDITS);
+    g_update = button(right - 2 * BUTTON_W - GAP, 15, BUTTON_W, ID_UPDATE);
+    ShowWindow(g_update, SW_HIDE);
     look_again();
+    if (updated) after_update(), look_again();
     if (g_games[0].state == MISSING && g_games[1].state == MISSING) note(L"No Dark Souls II found. Press Find... and choose the game's DarkSoulsII.exe.");
     SetTimer(g_wnd, ID_TIMER, 2000, nullptr);
     ShowWindow(g_wnd, show);
+    in_background(look_for_newer, nullptr);
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

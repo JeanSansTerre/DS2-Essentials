@@ -2,7 +2,7 @@
 # Builds everything on Linux with zig's clang (needs bash and uv, https://docs.astral.sh/uv/).
 #   ./build.sh [OUT_DIR]      default: dist
 # APP_VERSION sets the version shown. OUT_DIR gets the app with both DLLs inside it, and
-# a zip of just that, which is what people download. The DLLs are left in OUT_DIR/dll for the tests.
+# DS2-Essentials-VERSION.zip of just that, which is what people download. The DLLs are left in OUT_DIR/dll for the tests.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 app="DS2 Essentials"
@@ -51,9 +51,11 @@ wait $b
 cp "$here/app/app.rc" "$here/app/app.ico" "$out/dll/x64.dll" "$out/dll/x86.dll" "$tmp/"
 (cd "$tmp" && "${zig[@]}" rc -- app.rc app.res)
 "${zig[@]}" c++ -std=c++17 -target x86_64-windows-gnu -O2 -g0 -DNDEBUG -municode -Wl,--subsystem,windows \
-    "-DAPP_VERSION=\"$version\"" "$here/app/app.cpp" "$tmp/app.res" -o "$tmp/$app.exe" \
-    -lshell32 -luser32 -lgdi32 -ladvapi32 -lcomdlg32 -lkernel32
+    "-DAPP_VERSION=\"$version\"" ${RELEASES:+"-DRELEASES=L\"$RELEASES\""} "$here/app/app.cpp" "$tmp/app.res" -o "$tmp/$app.exe" \
+    -lshell32 -luser32 -lgdi32 -ladvapi32 -lcomdlg32 -lwinhttp -lkernel32
 python3 "$here/normalize_pe.py" "$tmp/$app.exe"
 cp "$tmp/$app.exe" "$out/"
-(cd "$out" && python3 -m zipfile -c "$app $version.zip" "$app.exe")
+# Under this name in the release v$version, which is where the app looks for its update. Not compressed, as
+# the app can't undo that (app/update.h).
+(cd "$out" && python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").write(sys.argv[2])' "DS2-Essentials-$version.zip" "$app.exe")
 echo "$out"
