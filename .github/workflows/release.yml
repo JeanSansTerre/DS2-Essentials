@@ -1,0 +1,50 @@
+name: release
+# Publishes a release when VERSION names one that isn't out yet; any other push does nothing. The app looks
+# for its updates by the tag (v1.2.3) and the zip's name, so both come from VERSION. Its text is RELEASE_NOTES.md.
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is it new?
+        id: version
+        run: |
+          version="$(cat VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version"; then echo "v$version is out already"
+          else echo "new=yes" >> "$GITHUB_OUTPUT"; fi
+      - uses: astral-sh/setup-uv@v5
+        if: steps.version.outputs.new
+        with:
+          version: "0.8.0"
+      - name: Build and check
+        if: steps.version.outputs.new
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ./build.sh
+          tests/run.sh "dist/DS2-Essentials-$APP_VERSION.zip" "$APP_VERSION"
+          sha256sum dist/*.zip
+      - name: Publish
+        if: steps.version.outputs.new
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" "dist/DS2-Essentials-$VERSION.zip" --title "DS2 Essentials $VERSION" \
+            --target "$GITHUB_SHA" --latest --notes-file RELEASE_NOTES.md

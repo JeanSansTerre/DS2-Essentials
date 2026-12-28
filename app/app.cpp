@@ -236,7 +236,7 @@ static void install(Game& g) {
     if (other) {
         const bool freecam = there.find("DS2 Freecam") != std::string::npos;
         const std::wstring ask = freecam
-            ? L"DS2 Freecam is in this game's folder, and it already has these fixes.\n\nInstalling " + widen(APP_NAME) +
+            ? L"DS2 Freecam is in this game's folder, and it already has these mods.\n\nInstalling " + widen(APP_NAME) +
                   L" turns DS2 Freecam off, until you press Remove here.\n\nInstall anyway?"
             : L"Another mod's xinput1_3.dll is in this game's folder (Durazno, maybe). Only one can work at a time.\n\n"
               L"The other one will be kept aside, and comes back when you press Remove here.\n\nInstall?";
@@ -506,10 +506,10 @@ static HWND g_hot;  // the button under the mouse
 static int px(int v) { return MulDiv(v, g_dpi, 96); }
 static const int MARGIN = 20, W = 480, ROW = 34, BUTTON_H = 30, BUTTON_W = 100, GAP = 8;
 static const int GAMES_TOP = 62, GAME_H = 50, GAMES_H = 2 * GAME_H;
-static const int DZ_TOP = GAMES_TOP + GAMES_H + 22, DZ_H = 3 * ROW + 4;
+static const int FIX_TOP = GAMES_TOP + GAMES_H + 22, FIX_H = 5 * ROW + 4;
 static const int STEP_W = 34, VALUE_W = 56, STEP_X = MARGIN + W - 2 * STEP_W - VALUE_W;
-static const int FIX_TOP = DZ_TOP + DZ_H + 18, FIX_H = 5 * ROW + 4;
-static const int NOTE_TOP = FIX_TOP + FIX_H + 17, NOTE_H = 40, HEIGHT = NOTE_TOP + NOTE_H + 10;
+static const int DZ_TOP = FIX_TOP + FIX_H + 18, DZ_H = 3 * ROW + 4;
+static const int NOTE_TOP = DZ_TOP + DZ_H + 17, NOTE_H = 40, HEIGHT = NOTE_TOP + NOTE_H + 10;
 
 static void set_button(HWND b, const wchar_t* text, bool on) {
     wchar_t now[64];
@@ -572,11 +572,15 @@ static std::wstring game_line(const Game& g) {
     switch (g.state) {
     case MISSING: return L"Not found on this PC";
     case UNKNOWN_VERSION: return L"Only version " + v + L" is supported";
-    case READY: return v + L", not installed";
-    case INSTALLED: return v + L", installed";
-    case OLD: return v + L", another build installed";
+    case READY: return L"Mods not installed";
+    case INSTALLED: return L"Mods installed";
+    case OLD: return L"Another version of the mods is installed";
     default: return L"Idle: it needs version " + v;
     }
+}
+
+static std::wstring game_title(const Game& g) {  // with its version, if that's the one it is
+    return g.title + (g.state == READY || g.state == INSTALLED || g.state == OLD ? L" " + widen(g.version->version) : L"");
 }
 
 static void paint(HWND w) {
@@ -611,7 +615,7 @@ static void paint(HWND w) {
         const int top = GAMES_TOP + i * GAME_H, right = px(MARGIN + W - 2 * BUTTON_W - GAP);
         const bool in = g.state == INSTALLED;
         lamp(top, 20, in);
-        draw_text(dc, g_font, in ? TEXT : DIM, g.title, {l + px(18), px(top), right, px(top + 20)}, LINE1);
+        draw_text(dc, g_font, in ? TEXT : DIM, game_title(g), {l + px(18), px(top), right, px(top + 20)}, LINE1);
         draw_text(dc, g_font, DIM, game_line(g), {l + px(18), px(top + 20), right, px(top + 40)}, LINE1);
     }
 
@@ -621,7 +625,8 @@ static void paint(HWND w) {
         lamp(top + i * ROW, BUTTON_H, lit);
         draw_text(dc, g_font, lit ? TEXT : DIM, text, {l + px(18), px(top + i * ROW), r, px(top + i * ROW + BUTTON_H)}, LINE1);
     };
-    row(DZ_TOP, 0, g_dz.on, L"Stick deadzone" + state(g_dz.on, g_dz_working));
+    row(DZ_TOP, 0, g_dz.on, std::wstring(L"Stick deadzone (controller only)") +
+        (!g_dz.on ? L" off" : g_dz_working ? L" on, working" : running ? L" on, not used yet" : L" on"));  // (a longer one won't fit)
     const wchar_t* names[2] = {L"Deadzone", L"Anti-deadzone (linear)"};
     for (int i = 0; i < 2; i++) {
         RECT rc{l + px(18), px(DZ_TOP + (i + 1) * ROW), r, px(DZ_TOP + (i + 1) * ROW + BUTTON_H)};
@@ -821,9 +826,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR line, int show) {
         g_install[i] = button(right - 2 * BUTTON_W - GAP, GAMES_TOP + i * GAME_H + 5, BUTTON_W, ID_INSTALL + i);
         g_launch[i] = button(right - BUTTON_W, GAMES_TOP + i * GAME_H + 5, BUTTON_W, ID_LAUNCH + i);
     }
+    for (int i = 0; i < 5; i++) g_fix[i] = button(right - BUTTON_W, FIX_TOP + i * ROW, BUTTON_W, ID_JUMP + i);
     g_dz_on = button(right - BUTTON_W, DZ_TOP, BUTTON_W, ID_DZ_ON);
     for (int i = 0; i < 4; i++) g_dz_step[i] = button(i % 2 ? right - STEP_W : STEP_X, DZ_TOP + (1 + i / 2) * ROW, STEP_W, ID_DEAD_LESS + i);
-    for (int i = 0; i < 5; i++) g_fix[i] = button(right - BUTTON_W, FIX_TOP + i * ROW, BUTTON_W, ID_JUMP + i);
     g_credits = button(right - BUTTON_W, 15, BUTTON_W, ID_CREDITS);
     g_update = button(right - 2 * BUTTON_W - GAP, 15, BUTTON_W, ID_UPDATE);
     ShowWindow(g_update, SW_HIDE);

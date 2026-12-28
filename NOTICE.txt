@@ -13,7 +13,7 @@ Faster menu and no double-click: based on Faster Menu and Disable Double Click i
 DS2 Photo Mode
 Original creator: reeleese.
 Developed alongside AI (Claude by Anthropic), directed and tested by reeleese. (Apache-2.0)
-Changed here: only its controller DLL and log are left, reworked, and the fixes are added.
+Changed here: only its controller DLL and log are left, reworked, and the other mods are added.
   https://github.com/reeleese/DS2-Photo-Mode
 
 Stick deadzone: works the way Durazno does; none of Durazno's code is in here.
