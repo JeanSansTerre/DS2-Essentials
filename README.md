@@ -44,6 +44,9 @@ For anyone who starts over a lot. Hold the left stick down (L3) and press a butt
 Every save is a preset of its own, and becomes the chosen one. In the app you can choose another, rename them and delete them. Both
 games share them. Turned off, all these hotkeys are off too. If you had presets in DS2 Freecam, they're copied over the first time.
 
+Nothing shows in the game when you save: the app's list shows the new preset. After loading a look of the other gender, wait about two
+seconds before you change it by hand, or the change can be undone.
+
 ## How to use it
 
 1. Unzip, and open `DS2 Essentials.exe`. It finds the games by itself; if not, press **Find...**
@@ -67,7 +70,7 @@ Something wrong? The log is `%LOCALAPPDATA%\ds2-essentials\log.txt`.
 
 ## Building it
 
-On Linux, with bash and [uv](https://docs.astral.sh/uv/): `APP_VERSION=1.0.2 ./build.sh`. It leaves the app and the zip in `dist`.
+On Linux, with bash and [uv](https://docs.astral.sh/uv/): `APP_VERSION=1.1.0 ./build.sh`. It leaves the app and the zip in `dist`.
 To release a version, change `VERSION` and `RELEASE_NOTES.md`: GitHub then builds and publishes it, and the app finds it there.
 `tests/run.sh` runs the quick checks. `tests/standin` checks the mods inside the code of your own copy of the game, under Wine.
 
