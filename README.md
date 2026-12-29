@@ -8,6 +8,8 @@ Small mods for **Dark Souls II** on PC, for playing **offline**. One app, nothin
 
 **[Download the latest version](../../releases/latest)**
 
+<img src="docs/window.png" width="520" alt="The DS2 Essentials window: both games with Install or Remove, a switch for each mod, the look presets and the stick deadzone">
+
 Works with:
 
 - Scholar of the First Sin, version 1.03 (the latest)
