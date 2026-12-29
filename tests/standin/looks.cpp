@@ -66,6 +66,7 @@ static void jump_to(uint32_t rva, const void* to) {
 static uint8_t top[0x400], data[0x5000], chr[0x40], ctrl[0x40], model[0x1100], face[0x40], gen[0x40], par[0x100], status[0x40], flags[0x600],
     source[0x40], look[0xA2], cam[0x600], gm[0x3000], other[0x400];
 static void *f_chr[0x60], *f_ctrl[0x60], *f_model[0x60], *f_face[0x70], *f_source[0x40];
+static bool rounds;  // the look comes back a little smaller, as in the game
 static bool late;  // the model doesn't take the look yet
 static int applied, originals;
 static uint8_t* METHOD r_chr(SELF_ONLY(void*)) { return chr; }
@@ -83,6 +84,7 @@ static bool METHOD r_get(SELF(uint8_t*), uint8_t* rec) {
 static bool METHOD r_set(SELF(uint8_t*), const uint8_t* rec) {
     applied++;
     if (!late) memcpy(look, rec, 0xA2);
+    if (!late && rounds) for (int i = 0x10; i < 0x30; i++) look[i] -= look[i] > 0;
     return true;
 }
 static void METHOD nothing(SELF_ONLY(void*)) {}
@@ -303,6 +305,12 @@ static DWORD WINAPI run(void*) {
     check(!memcmp(look, mine, 0xA2), "the chosen one is gone: the first loads");
     changed(), look[3] = 77, top[TOP_CLOSING] = 1, press(L3 | X), top[TOP_CLOSING] = 0;
     check(!changed(), "the screen is closing: nothing happens");
+
+    rounds = true, press(L3 | Y), press(L3 | X), press(L3 | Y), press(L3 | X), rounds = false;
+    changed(), press(L3 | Y);
+    int files_there = 0;
+    for (int i = 1; i < 6; i++) files_there += has(i == 1 ? "looks\\1.txt" : i == 2 ? "looks\\2.txt" : i == 3 ? "looks\\3.txt" : i == 4 ? "looks\\4.txt" : "looks\\5.txt");
+    check(files_there == 2 && !memcmp(look, mine, 0xA2), "saving what was just loaded adds nothing and changes nothing");
 
     // the switch
     write("fixes.txt", "jumpfix=1\nskiplogos=1\noffline=1\nfastermenu=1\nnodoubleclickdelay=1\nlookpresets=0\n");

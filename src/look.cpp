@@ -89,6 +89,7 @@ static uint8_t** g_manager;  // where the game keeps its GameManagerImp
 static volatile DWORD g_seen;  // when the screen last updated
 static volatile LONG g_open;   // it has, since we were switched on
 static Look g_wait;            // just loaded, looked at again once the model has been rebuilt
+static int g_wait_id;              // its preset
 static int g_wait_tries;
 static DWORD g_wait_at;
 
@@ -140,6 +141,16 @@ static bool apply_record(uint8_t* data, const uint8_t* rec) {
     return g_apply(data + DATA_DOUBLE, 0, buf);
 }
 
+// The game rounds a look down a little each time it's put on and read back. So what came back after loading is kept:
+// saving that is no new look, but the preset it came from.
+static uint8_t g_back[LOOK_RECORD];
+static int g_back_id;  // 0: none
+static void came_back(const uint8_t* now) {
+    if (!g_wait_id || !look_same(now, g_wait.rec)) return;
+    memcpy(g_back, now, LOOK_RECORD);
+    g_back_id = g_wait_id;
+}
+
 // Saves it and has it be the one that's loaded next.
 static void store(const Look& l) {
     Preset p;
@@ -151,7 +162,9 @@ static void store(const Look& l) {
 static void save(uint8_t* data) {
     Look l = {};
     if (!read_record(face_of_double(data), l.rec)) return logf("look presets: not saved, the character is still loading");
-    memcpy(l.choice, data + DATA_STATE + STATE_CHOICES, sizeof l.choice);
+    Preset p;
+    if (g_back_id && !memcmp(l.rec, g_back, LOOK_RECORD) && looks_read(data_dir(), g_back_id, &p) && look_same(p.look.rec, g_back)) l = p.look;
+    else memcpy(l.choice, data + DATA_STATE + STATE_CHOICES, sizeof l.choice);
     store(l);
 }
 
@@ -168,8 +181,10 @@ static void load(uint8_t* data) {
     if (!apply_record(data, l.rec)) return logf("look presets: not loaded, the character is still loading");
     memcpy(state + STATE_CHOICES + 8, l.choice + 2, sizeof l.choice - 8);  // what the menu shows as chosen
     g_wait = l;
+    g_wait_id = p.id;
     g_wait_tries = other ? 6 : 1;
     g_wait_at = GetTickCount();
+    if (read_record(face_of_double(data), now)) came_back(now);
     logf("look presets: loaded number %d%s", p.id, other ? ", the other gender" : "");
 }
 
@@ -180,7 +195,9 @@ static void look_again(uint8_t* data) {
     g_wait_at = GetTickCount();
     g_wait_tries--;
     uint8_t now[LOOK_RECORD];
-    if (!read_record(face_of_double(data), now) || look_same(now, g_wait.rec) || !g_wait_tries) return;
+    if (!read_record(face_of_double(data), now)) return;
+    came_back(now);
+    if (look_same(now, g_wait.rec) || !g_wait_tries) return;
     logf("look presets: not on yet, once more");
     apply_record(data, g_wait.rec);
 }
