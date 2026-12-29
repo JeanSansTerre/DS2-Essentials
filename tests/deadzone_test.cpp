@@ -40,6 +40,9 @@ int main() {
     check(fabsf(x - 1234) < 1 && fabsf(y + 4321) < 1, "0 and 0 change nothing");
 
     Deadzone d, r;
+    check(d.on && d.dead == 25 && d.anti == 36, "on until it's turned off");
+    check(deadzone_parse("on=0\ndeadzone=25\nantideadzone=36\n", &r) && !r.on, "turned off stays off");
+    r = Deadzone();
     char t[128];
     d.on = true; d.dead = 22; d.anti = 40;
     deadzone_format(d, t, sizeof t);

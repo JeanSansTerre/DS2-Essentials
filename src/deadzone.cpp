@@ -12,7 +12,13 @@ static volatile LONG g_applied;  // the game has read a stick through it since i
 void deadzone_poll() {
     Deadzone d;
     char text[128];
-    if (read_data_file(L"deadzone.txt", text, sizeof text) && deadzone_parse(text, &d)) {
+    static bool known;
+    bool ok = read_data_file(L"deadzone.txt", text, sizeof text);
+    // No file: it was never touched, so it's on. Any other trouble reading it isn't that.
+    if (ok) ok = deadzone_parse(text, &d);
+    else ok = !known && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND);
+    if (ok) {
+        known = true;
         const LONG now = d.on ? 1 << 16 | d.dead << 8 | d.anti : 0;
         if (now != g_setting) {
             if (!now) InterlockedExchange(&g_applied, 0);

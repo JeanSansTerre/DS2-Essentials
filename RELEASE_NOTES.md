@@ -1,12 +1,8 @@
-**New: look presets**, for anyone who starts over a lot. Save a character's look and put it back on a new character, in both games:
+**Stick deadzone is now on from the start**, like the other mods (controller only). It takes away the game's large dead zone, so small stick movements count. If you ever changed it in the app, your own setting stays as it is. If you never touched it, it turns on with this update; to go back, turn off **Stick deadzone** in the app.
 
-- On the character creation screen, hold the left stick down (L3) and press X to save the look, or Y to load it. On the keyboard: F1 saves, F2 loads. Loading brings the gender too, and leaves class and gift alone.
-- While playing, hold F1 for a second to save the look of the character you're playing.
-- Every save is a preset of its own. Choose, rename and delete them in the app. The hotkeys also work with the app closed.
-- Nothing shows in the game when you save. The app's list shows the new preset.
-- Don't want it? Turn off **Look presets** in the app, and its hotkeys are off too.
+If you already set a deadzone somewhere else, such as in Steam's controller settings, keep only one of the two.
 
-Also: the app's buttons no longer stay lit after the mouse has left them.
+New in 1.1.0: [look presets](https://github.com/JeanSansTerre/DS2-Essentials#look-presets), to save a character's look and put it back on a new character.
 
 **If you have 1.0.1 or later:** open the app and press **Update app**, with the game closed.
 

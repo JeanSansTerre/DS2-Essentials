@@ -176,7 +176,12 @@ static DWORD WINAPI run(void*) {
     typedef DWORD(WINAPI * Get)(DWORD, XINPUT_STATE*);
     typedef DWORD(WINAPI * Set)(DWORD, XINPUT_VIBRATION*);
     auto read = [] { XINPUT_STATE s{}; (*(Get volatile*)(g_base + SLOT))(0, &s); return s.Gamepad; };
+    Sleep(1500);
     XINPUT_GAMEPAD g = read();
+    if (fixed) check(g.wButtons == 0x1234 && g.sThumbLX == 0 && g.sThumbRX > 14000 && g.sThumbRX < 16500, "the deadzone, on without a settings file");
+    setting("deadzone.txt", "on=0\ndeadzone=25\nantideadzone=36\n");
+    Sleep(1500);
+    g = read();
     check(g.wButtons == 0x1234 && g.sThumbLX == 5000 && g.sThumbRX == 12000, "the controller goes through as it is");
     XINPUT_VIBRATION v{77, 0};
     check((*(Set*)(g_base + SLOT - sizeof(void*)))(0, &v) == 77, "rumble goes through");
