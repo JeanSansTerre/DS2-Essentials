@@ -26,7 +26,8 @@ Install puts all of these in the game, and each can be turned on or off in the a
 - **No double-click** (mouse): the game waits after each click to see if a second one comes. With this on, a click counts
   at once.
 - **Look presets**: save a character's look and put it back on a new character, see below.
-- **Stick deadzone** (controller only): takes away the game's large dead zone, so small stick movements count. It's off until you turn it on.
+- **Stick deadzone** (controller only): takes away the game's large dead zone, so small stick movements count. If you already
+  set a deadzone somewhere else, such as in Steam's controller settings, keep only one of the two.
 
 **If you play with the mouse:** double clicks do nothing while "No double-click" is on. Give the strong attack, and anything
 else you had on a double click, its own key in the game's key settings, or turn this off.
@@ -70,7 +71,7 @@ Something wrong? The log is `%LOCALAPPDATA%\ds2-essentials\log.txt`.
 
 ## Building it
 
-On Linux, with bash and [uv](https://docs.astral.sh/uv/): `APP_VERSION=1.1.0 ./build.sh`. It leaves the app and the zip in `dist`.
+On Linux, with bash and [uv](https://docs.astral.sh/uv/): `APP_VERSION=1.1.1 ./build.sh`. It leaves the app and the zip in `dist`.
 To release a version, change `VERSION` and `RELEASE_NOTES.md`: GitHub then builds and publishes it, and the app finds it there.
 `tests/run.sh` runs the quick checks. `tests/standin` checks the mods inside the code of your own copy of the game, under Wine.
 

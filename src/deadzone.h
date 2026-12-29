@@ -12,7 +12,7 @@
 namespace ess {
 
 struct Deadzone {
-    bool on = false;
+    bool on = true;  // without a settings file, like the other mods
     int dead = 25, anti = 36;  // percent of the stick's reach
 };
 const int DEADZONE_MAX = 60;  // for both
