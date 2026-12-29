@@ -4,7 +4,7 @@
 // WINEDLLOVERRIDES="xinput1_3=n,b" %command%). Every call goes on to the system's XInput.
 //
 // Steam's overlay replaces the start of every XInputGetState, ours included, and answers itself. So
-// for the deadzone the game's own import is pointed at game_read, which works on whatever comes back.
+// for the deadzone and the look presets the game's own import is pointed at game_read, which works on whatever comes back.
 #include "common.h"
 
 namespace ess {
@@ -41,7 +41,10 @@ typedef DWORD(WINAPI* GetStateFn)(DWORD, XINPUT_STATE*);
 static GetStateFn g_game_read;
 static DWORD WINAPI game_read(DWORD user, XINPUT_STATE* st) {
     const DWORD r = g_game_read(user, st);
-    if (r == ERROR_SUCCESS && st) deadzone_apply(&st->Gamepad);
+    if (r == ERROR_SUCCESS && st) {
+        look_pad(user, &st->Gamepad);
+        deadzone_apply(&st->Gamepad);
+    }
     return r;
 }
 

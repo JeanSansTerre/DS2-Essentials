@@ -21,6 +21,8 @@ static void pick_dir() {
     CreateDirectoryW(g_dir, nullptr);
 }
 
+const wchar_t* data_dir() { return g_dir; }
+
 void log_init() {
     InitializeCriticalSection(&g_lock);
     pick_dir();

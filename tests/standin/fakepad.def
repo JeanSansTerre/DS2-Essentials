@@ -1,0 +1,4 @@
+EXPORTS
+    XInputGetState
+    XInputSetState
+    g_buttons DATA
