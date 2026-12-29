@@ -48,6 +48,8 @@ static DWORD WINAPI game_read(DWORD user, XINPUT_STATE* st) {
     return r;
 }
 
+bool xinput_read(DWORD user, XINPUT_STATE* st) { return g_game_read && g_game_read(user, st) == ERROR_SUCCESS; }
+
 void xinput_game_hook() {
     static bool tried;  // init_thread only
     if (tried) return;

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the DLLs inside the stand-in games under wine. Needs: a build (../../build.sh), the folder made
 # by hand with make.py, harness.dll (and looks.dll, from looks.cpp) and the fake xinput1_4.dll (fakepad.c with
-# fakepad.def) per kind of game, a wine prefix and an X display.
+# fakepad.def) per kind of game, window.exe (window.c) in each looks folder, a wine prefix and an X display.
 #   run.sh WORK_DIR DLL_DIR        WORK_DIR/{x64,x86}/{plain,mod,unknown,looks}/DarkSoulsII.exe; looks is plain too
 set -uo pipefail
 work="$1" dlls="$2"

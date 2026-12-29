@@ -3,6 +3,7 @@
 #pragma once
 #define APP_NAME "DS2 Essentials"
 #define APP_FOLDER L"ds2-essentials"  // in %LOCALAPPDATA%: settings and the log
+#define APP_CLASS L"DS2EssentialsApp"    // the app's window: the preset hotkeys count with it in front too
 #ifndef APP_VERSION
 #define APP_VERSION "dev"
 #endif

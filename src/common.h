@@ -27,6 +27,7 @@ void fixes_poll();   // init_thread, twice a second: the jump, the menu and the 
 
 // look.cpp
 void look_poll(bool on);  // init_thread, twice a second: the look presets, switched on or off
+bool xinput_read(DWORD user, XINPUT_STATE* st);  // as the game reads it, for when it doesn't
 void look_pad(DWORD user, XINPUT_GAMEPAD* g);  // what the game is about to read: our shortcuts are taken out
 
 // pattern.cpp: hex bytes, ?? for any, in the exe's first code section
