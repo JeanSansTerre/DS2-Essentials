@@ -1,8 +1,6 @@
-**Stick deadzone is now on from the start**, like the other mods (controller only). It takes away the game's large dead zone, so small stick movements count. If you ever changed it in the app, your own setting stays as it is. If you never touched it, it turns on with this update; to go back, turn off **Stick deadzone** in the app.
+**Overwrite a look preset.** The new **Overwrite** button puts the look your character has in the game now into the chosen preset and keeps the preset's name. It works in character creation and while playing. It asks "Sure?" first, and the old look goes to the Recycle Bin.
 
-If you already set a deadzone somewhere else, such as in Steam's controller settings, keep only one of the two.
-
-New in 1.1.0: [look presets](https://github.com/JeanSansTerre/DS2-Essentials#look-presets), to save a character's look and put it back on a new character.
+**The preset hotkeys also work while the app is in front.** Choose a preset in the app and press F2 or L3+Y right there: the game behind it loads it. It's best in a window or borderless, as full screen may minimize when you click the app.
 
 **If you have 1.0.1 or later:** open the app and press **Update app**, with the game closed.
 

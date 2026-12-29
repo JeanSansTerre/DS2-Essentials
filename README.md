@@ -74,7 +74,7 @@ Something wrong? The log is `%LOCALAPPDATA%\ds2-essentials\log.txt`.
 
 ## Building it
 
-On Linux, with bash and [uv](https://docs.astral.sh/uv/): `APP_VERSION=1.1.1 ./build.sh`. It leaves the app and the zip in `dist`.
+On Linux, with bash and [uv](https://docs.astral.sh/uv/): `APP_VERSION=1.2.0 ./build.sh`. It leaves the app and the zip in `dist`.
 To release a version, change `VERSION` and `RELEASE_NOTES.md`: GitHub then builds and publishes it, and the app finds it there.
 `tests/run.sh` runs the quick checks. `tests/standin` checks the mods inside the code of your own copy of the game, under Wine.
 
