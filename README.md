@@ -25,10 +25,24 @@ Install puts all of these in the game, and each can be turned on or off in the a
 - **Faster menu**: the title screen goes on to the main menu by itself, without waiting for a button.
 - **No double-click** (mouse): the game waits after each click to see if a second one comes. With this on, a click counts
   at once.
+- **Look presets**: save a character's look and put it back on a new character, see below.
 - **Stick deadzone** (controller only): takes away the game's large dead zone, so small stick movements count. It's off until you turn it on.
 
 **If you play with the mouse:** double clicks do nothing while "No double-click" is on. Give the strong attack, and anything
 else you had on a double click, its own key in the game's key settings, or turn this off.
+
+### Look presets
+
+For anyone who starts over a lot. Hold the left stick down (L3) and press a button, or use the keyboard:
+
+| Where | Controller | Keyboard | |
+| --- | --- | --- | --- |
+| Character creation | L3+X | F1 | saves the look you see |
+| Character creation | L3+Y | F2 | loads the chosen preset, gender included; class and gift stay as they are |
+| While playing | | hold F1 for a second | saves the look of the character you're playing |
+
+Every save is a preset of its own, and becomes the chosen one. In the app you can choose another, rename them and delete them. Both
+games share them. Turned off, all these hotkeys are off too. If you had presets in DS2 Freecam, they're copied over the first time.
 
 ## How to use it
 

@@ -274,6 +274,7 @@ void fixes_poll() {
     read_fixes();
     faster_menu();
     fast_clicks();
+    look_poll(g_fixes.looks);
     static bool offline_checked;
     if (g_offline[0] && !offline_checked) {  // did the change outlast the game's own start?
         offline_checked = true;
