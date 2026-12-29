@@ -86,6 +86,8 @@ To release a version, change `VERSION` and `RELEASE_NOTES.md`: GitHub then build
   ([Scholar](https://github.com/pseudostripy/bbj_mod_sotfs), [original game](https://github.com/pseudostripy/bbj_mod))
 - Shilkey (borgCode) for the faster menu and the double-click mod in [SilkySouls2](https://github.com/borgCode/SilkySouls2)
 - reeleese for [DS2 Photo Mode](https://github.com/reeleese/DS2-Photo-Mode), which this is partly built on
+- KrossX for [Durazno](https://github.com/KrossX/Durazno), whose way of handling the deadzone the stick deadzone follows (none of its
+  code is used)
 
 Made with Claude by Anthropic. Apache License 2.0 (`LICENSE.txt`); the others' licences are in `NOTICE.txt` and `third_party`, and
 behind the Credits button in the app.

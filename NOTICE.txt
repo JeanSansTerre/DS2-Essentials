@@ -16,7 +16,8 @@ Developed alongside AI (Claude by Anthropic), directed and tested by reeleese. (
 Changed here: only its controller DLL and log are left, reworked, and the other mods are added.
   https://github.com/reeleese/DS2-Photo-Mode
 
-Stick deadzone: works the way Durazno does; none of Durazno's code is in here.
+Stick deadzone: works the way Durazno by KrossX does; none of Durazno's code is in here.
+  https://github.com/KrossX/Durazno
 
 MinHook by Tsuda Kageyu (BSD-2-Clause).   https://github.com/TsudaKageyu/minhook
 ProggyForever font, from Dear ImGui (MIT).   https://github.com/ocornut/imgui
