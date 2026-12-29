@@ -42,8 +42,11 @@ For anyone who starts over a lot. Hold the left stick down (L3) and press a butt
 | Character creation | L3+Y | F2 | loads the chosen preset, gender included; class and gift stay as they are |
 | While playing | | hold F1 for a second | saves the look of the character you're playing |
 
-Every save is a preset of its own, and becomes the chosen one. In the app you can choose another, rename them and delete them. Both
-games share them. Turned off, all these hotkeys are off too. If you had presets in DS2 Freecam, they're copied over the first time.
+Every save is a preset of its own, and becomes the chosen one. In the app you can choose another, rename them and delete them.
+**Overwrite** puts the look your character has in the game now in the chosen preset's place and keeps its name; the old look goes to the
+Recycle Bin. Both games share them. Turned off, all these hotkeys are off too. If you had presets in DS2 Freecam, they're copied over the first time.
+
+The hotkeys also work while the app's window is in front, so you can choose a preset there and load it without going back to the game.
 
 Nothing shows in the game when you save: the app's list shows the new preset. After loading a look of the other gender, wait about two
 seconds before you change it by hand, or the change can be undone.

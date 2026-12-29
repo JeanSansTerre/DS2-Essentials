@@ -32,7 +32,7 @@
 #include "../src/versions.h"
 
 enum { ID_INSTALL = 101, ID_INSTALL2, ID_LAUNCH, ID_LAUNCH2, ID_DZ_ON, ID_DEAD_LESS, ID_DEAD_MORE, ID_ANTI_LESS, ID_ANTI_MORE,
-       ID_JUMP, ID_LOGOS, ID_OFFLINE, ID_MENU, ID_CLICKS, ID_LOOKS, ID_PRESET, ID_RENAME, ID_DELETE, ID_NAME, ID_CREDITS, ID_UPDATE, ID_TIMER };
+       ID_JUMP, ID_LOGOS, ID_OFFLINE, ID_MENU, ID_CLICKS, ID_LOOKS, ID_PRESET, ID_RENAME, ID_DELETE, ID_OVERWRITE, ID_NAME, ID_CREDITS, ID_UPDATE, ID_TIMER, ID_FAST };
 enum { NEWER_FOUND = WM_APP + 1, NEWER_HERE };  // from the threads that ask GitHub; lParam: a std::string, ours to delete
 enum { RES_X64 = 10, RES_X86, RES_CREDITS };
 
@@ -40,7 +40,7 @@ static const wchar_t* DLL = L"xinput1_3.dll";
 static const wchar_t* KEPT = L"xinput1_3.dll.before-ds2-essentials";  // another mod's, put back by Remove
 static const wchar_t* EXE = L"DarkSoulsII.exe";
 
-static HWND g_wnd, g_install[2], g_launch[2], g_dz_on, g_dz_step[4], g_fix[6], g_preset, g_rename, g_delete, g_name, g_credits, g_update;
+static HWND g_wnd, g_install[2], g_launch[2], g_dz_on, g_dz_step[4], g_fix[6], g_preset, g_rename, g_delete, g_overwrite, g_name, g_credits, g_update;
 static std::wstring g_data;  // the settings folder, trailing backslash
 
 // ---- small helpers
@@ -487,6 +487,8 @@ static void load_settings() {
 static std::vector<ess::Preset> g_presets;
 static int g_chosen;    // its number, 0 with none
 static int g_renaming;  // the one whose name is being typed
+static int g_sure, g_taking;      // the one Overwrite was pressed for once, and the one that's waiting for the game's look
+static ULONGLONG g_over_until;    // how long either lasts
 
 static const ess::Preset* chosen_preset() {
     for (const ess::Preset& p : g_presets)
@@ -540,7 +542,7 @@ static int px(int v) { return MulDiv(v, g_dpi, 96); }
 static const int MARGIN = 20, W = 480, ROW = 34, BUTTON_H = 30, BUTTON_W = 100, GAP = 8;
 static const int GAMES_TOP = 62, GAME_H = 50, GAMES_H = 2 * GAME_H;
 static const int FIX_TOP = GAMES_TOP + GAMES_H + 16, HINT_TOP = FIX_TOP + 7 * ROW - 2, FIX_H = 7 * ROW + 36;
-static const int PRESET_TOP = FIX_TOP + 6 * ROW, PRESET_X = MARGIN + 18, SMALL_W = 80, PRESET_W = W - 18 - 2 * (SMALL_W + GAP);
+static const int PRESET_TOP = FIX_TOP + 6 * ROW, PRESET_X = MARGIN + 18, SMALL_W = 80, OVER_W = 92, PRESET_W = W - 18 - 2 * (SMALL_W + GAP) - OVER_W - GAP;
 static const int STEP_W = 34, VALUE_W = 56, STEP_X = MARGIN + W - 2 * STEP_W - VALUE_W;
 static const int DZ_TOP = FIX_TOP + FIX_H + 16, DZ_H = 3 * ROW + 4;
 static const int NOTE_TOP = DZ_TOP + DZ_H + 13, NOTE_H = 40, HEIGHT = NOTE_TOP + NOTE_H + 6;
@@ -574,6 +576,7 @@ static void refresh() {
     set_button(g_preset, p ? widen(p->name).c_str() : L"No look saved yet", p != nullptr);
     set_button(g_rename, g_renaming ? L"OK" : L"Rename", p != nullptr);
     set_button(g_delete, g_renaming ? L"Cancel" : L"Delete", p != nullptr);
+    set_button(g_overwrite, g_sure ? L"Sure?" : g_taking ? L"..." : L"Overwrite", p != nullptr && !g_renaming && !g_taking);
     set_button(g_credits, L"Credits", true);
     set_button(g_update, g_updating ? L"Updating..." : L"Update app", !g_updating);
     if (!!(GetWindowLongW(g_update, GWL_STYLE) & WS_VISIBLE) == g_newer.empty()) ShowWindow(g_update, g_newer.empty() ? SW_HIDE : SW_SHOWNA);
@@ -851,7 +854,52 @@ static void delete_preset() {
     refresh();
 }
 
+// Overwrite puts the look that's in the game now in the chosen preset's place, name kept. It takes two presses.
+static void overwrite() {
+    load_presets();
+    const ess::Preset* p = chosen_preset();
+    if (!p || g_taking) return;
+    if (g_sure != p->id) {
+        g_sure = p->id;
+        g_over_until = GetTickCount64() + 5000;
+        note(L"Press Sure? to replace " + widen(p->name) + L" with the look your character has in the game now.");
+    } else {
+        g_sure = 0;
+        if (!ess::looks_ask(g_data.c_str())) return note(L"Couldn't ask the game.");
+        g_taking = p->id;
+        g_over_until = GetTickCount64() + 3000;
+        note(L"");
+    }
+    SetTimer(g_wnd, ID_FAST, 100, nullptr);
+}
+static void overwrite_goes_on() {  // every 100 ms
+    ess::Look l;
+    const bool late = GetTickCount64() > g_over_until;
+    if (g_sure) {
+        if (late || g_sure != g_chosen) g_sure = 0, note(L"");
+    } else if (g_taking && ess::looks_answered(g_data.c_str(), &l)) {
+        ess::Preset p;
+        wchar_t path[MAX_PATH];
+        char text[ess::LOOK_TEXT];
+        const bool there = ess::looks_read(g_data.c_str(), g_taking, &p) && ess::looks_file(g_data.c_str(), g_taking, path);
+        const std::wstring name = widen(p.name);
+        ess::look_format(l, text, sizeof text, p.name);
+        if (!there) note(L"That preset is gone.");
+        else if (!memcmp(p.look.rec, l.rec, ess::LOOK_RECORD)) note(name + L" is that very look already.");
+        else if (!recycle(path)) note(L"Couldn't overwrite " + name + L".");
+        else if (!ess::looks_put(g_data.c_str(), path, text, true)) note(L"Couldn't write " + name + L". Its old look is in the Recycle Bin.");
+        else note(L"Overwrote " + name + L". Its old look is in the Recycle Bin.");
+        g_taking = 0;
+    } else if (g_taking && late) {
+        ess::looks_unask(g_data.c_str());
+        g_taking = 0;
+        note(!g_fixes.looks ? L"Nothing was overwritten: Look presets is off." : L"Nothing was overwritten: be in character creation, or playing a character, and try again.");
+    }
+    if (!g_sure && !g_taking) KillTimer(g_wnd, ID_FAST);
+}
+
 static void pressed(int id) {
+    if (g_sure && id != ID_OVERWRITE) g_sure = 0, note(L"");
     if (id == ID_INSTALL || id == ID_INSTALL2) {
         Game& g = g_games[id - ID_INSTALL];
         look_at(g);  // it may have changed since it was drawn
@@ -881,6 +929,8 @@ static void pressed(int id) {
     } else if (id == ID_DELETE) {
         if (g_renaming) end_rename(false);
         else delete_preset();
+    } else if (id == ID_OVERWRITE) {
+        overwrite();
     } else if (id == IDOK || id == IDCANCEL) {  // Enter and Escape
         end_rename(id == IDOK);
     } else if (id >= ID_JUMP && id <= ID_LOOKS) {
@@ -922,7 +972,10 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         SetTextColor((HDC)wp, TEXT);
         SetBkColor((HDC)wp, BG);
         return (LRESULT)g_bg;
-    case WM_TIMER: refresh(); break;
+    case WM_TIMER:
+        if (wp == ID_FAST) overwrite_goes_on();
+        refresh();
+        break;
     case WM_ACTIVATE:
         if (LOWORD(wp) != WA_INACTIVE && g_credits) look_again();
         return DefWindowProcW(w, m, wp, lp);
@@ -958,8 +1011,7 @@ static void dark_title_bar() {  // Windows 10 2004 and later; from Windows 11 on
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR line, int show) {
     SetProcessDPIAware();  // sharp text on a scaled screen
     const bool updated = just_updated(line);
-    static const wchar_t* CLASS = L"DS2EssentialsApp";
-    if (HWND open = FindWindowW(CLASS, nullptr)) {  // already open: that one
+    if (HWND open = FindWindowW(APP_CLASS, nullptr)) {  // already open: that one
         ShowWindow(open, SW_RESTORE);
         SetForegroundWindow(open);
         return 0;
@@ -992,7 +1044,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR line, int show) {
     wc.hInstance = inst;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = g_bg;
-    wc.lpszClassName = CLASS;
+    wc.lpszClassName = APP_CLASS;
     auto icon = [&](int w, int h) {  // app.ico; the exact size, so Windows doesn't shrink a bigger one
         return (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(w), GetSystemMetrics(h), 0);
     };
@@ -1005,7 +1057,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR line, int show) {
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
     const int ww = rc.right - rc.left, wh = rc.bottom - rc.top;
     const int x = area.left + (area.right - area.left - ww) / 2, y = area.top + (area.bottom - area.top - wh) / 2;
-    g_wnd = CreateWindowW(CLASS, widen(APP_NAME " " APP_VERSION).c_str(), style, x < area.left ? area.left : x, y < area.top ? area.top : y,
+    g_wnd = CreateWindowW(APP_CLASS, widen(APP_NAME " " APP_VERSION).c_str(), style, x < area.left ? area.left : x, y < area.top ? area.top : y,
                           ww, wh, nullptr, nullptr, inst, nullptr);
     dark_title_bar();
     auto button = [&](int bx, int by, int bw, int id) {
@@ -1025,6 +1077,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR line, int show) {
                            px(18), g_wnd, (HMENU)(INT_PTR)ID_NAME, inst, nullptr);
     SendMessageW(g_name, WM_SETFONT, (WPARAM)g_font, FALSE);
     SendMessageW(g_name, EM_SETLIMITTEXT, 40, 0);
+    g_overwrite = button(right - 2 * (SMALL_W + GAP) - OVER_W, PRESET_TOP, OVER_W, ID_OVERWRITE);
     g_rename = button(right - 2 * SMALL_W - GAP, PRESET_TOP, SMALL_W, ID_RENAME);
     g_delete = button(right - SMALL_W, PRESET_TOP, SMALL_W, ID_DELETE);
     g_dz_on = button(right - BUTTON_W, DZ_TOP, BUTTON_W, ID_DZ_ON);

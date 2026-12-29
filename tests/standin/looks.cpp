@@ -97,14 +97,14 @@ static WORD game_reads() {
     (*(Get volatile*)(B + SLOT))(0, &s);
     return s.Gamepad.wButtons;
 }
-static void frame() {
-    game_reads();
+static void update() {
     ((void(METHOD*)(SELF(uint8_t*), float, bool, void*))(B + UPDATE))(top,
 #ifndef _WIN64
         nullptr,
 #endif
         0.016f, true, nullptr);
 }
+static void frame() { game_reads(), update(); }
 static void camera() {
     float dt[3] = {};
     game_reads();
@@ -296,6 +296,82 @@ static DWORD WINAPI run(void*) {
     status[STATUS_GENDER] = 0;
     another_look(), frame(), key(true, VK_F2), frame(), key(false, VK_F2), frame();
     check(applied == 1 && look[0x92] == 1 && look[6] == 31, "that look loads on the creation screen, by F2");
+
+    // another program in front: the app, with and without its name box, and one that's nothing to us
+    status[STATUS_GENDER] = 0;
+    auto in_front = [&](const char* args) {
+        static PROCESS_INFORMATION p;
+        if (p.hProcess) TerminateProcess(p.hProcess, 0), WaitForSingleObject(p.hProcess, 5000), p.hProcess = nullptr;
+        if (!args) return SetForegroundWindow(w), play(300);
+        char line[200];
+        snprintf(line, sizeof line, "window.exe %s", args);
+        STARTUPINFOA si = {sizeof si};
+        CreateProcessA(nullptr, line, nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &p);
+        for (int i = 0; i < 50; i++) {
+            DWORD pid = 0;
+            if (HWND h = FindWindowA(nullptr, "ess-test-window")) SetForegroundWindow(h);
+            play(100), GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+            if (pid == p.dwProcessId) return play(500);
+        }
+        check(false, "(the other window came in front)");
+    };
+    auto f2_loads = [&] {
+        another_look(), applied = 0;
+        frame(), key(true, VK_F2), frame(), frame(), key(false, VK_F2), frame();
+        return applied > 0;
+    };
+    in_front("DS2EssentialsApp");
+    check(f2_loads(), "with the app in front F2 loads");
+    another_look(), changed(), key(true), frame(), key(false), frame();
+    check(changed(), "and F1 saves");
+    remove(file("looks\\3.txt")), write("looks\\chosen.txt", "2\n"), changed();
+    // the game no longer reads the controller, as it might when it's behind
+    auto unread = [&](WORD b) {
+        *g_buttons = 0, Sleep(1200), update();  // (opened anew: nothing left from the last load)
+        another_look(), applied = 0; Sleep(40), update(), *g_buttons = b, Sleep(40), update(), update(), *g_buttons = 0, Sleep(40), update();
+        return applied;
+    };
+    const int loads = unread(L3 | Y);
+    if (loads != 1) {
+        char c[64] = "";
+        GetClassNameA(GetForegroundWindow(), c, 64), fprintf(g_out, "     %d, in front: %s\n", loads, c);
+    }
+    check(loads == 1, "and L3+Y loads, once, also if the game doesn't read the controller");
+    applied = 0, another_look(), press(L3 | Y);
+    check(applied == 1, "and once if it does");
+    in_front("DS2EssentialsApp typing");
+    changed();
+    check(!f2_loads(), "typing a name in the app: F2 does nothing");
+    key(true), play(1300), key(false), play(50);
+    check(!changed(), "nor F1");
+    in_front("SomethingElse");
+    check(!f2_loads() && !unread(L3 | Y), "with another program in front nothing loads");
+    key(true), play(1300), key(false), play(50);
+    check(!changed(), "nor is anything saved");
+    in_front(nullptr);
+    check(f2_loads(), "back in the game F2 loads");
+
+    // the app asks for the look there is now, to overwrite one
+    auto asks = [&](bool playing) {
+        remove(file("looks\\taken.txt")), write("looks\\take.txt", ""), Sleep(120);
+        if (playing) play(300);
+        else frame(), Sleep(120), frame();
+        const bool answered = has("looks\\taken.txt");
+        return answered && !has("looks\\take.txt");
+    };
+    changed(), another_look(), frame();
+    check(asks(false) && !changed(), "the app gets the look on the creation screen, and no preset is added");
+    loaded(false);
+    check(!asks(false), "not while the model is loading");
+    loaded(true), Sleep(120), frame();
+    check(has("looks\\taken.txt"), "but once it has");
+    Sleep(400);
+    check(asks(true) && !changed(), "and a playing character's");
+    memset(gm + GM_STATE, 0, 4);
+    check(!asks(true), "but none from the menus");
+    memcpy(gm + GM_STATE, &in_world, 4), Sleep(5200), play(300);
+    check(!has("looks\\taken.txt"), "and an old question gets no answer");
+    remove(file("looks\\take.txt"));
 
     // presets
     status[STATUS_GENDER] = 0, applied = 0, write("looks\\chosen.txt", "1\n");

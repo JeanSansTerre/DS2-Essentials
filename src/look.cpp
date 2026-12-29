@@ -16,6 +16,7 @@
 // Switched off, both of those are the game's own code again.
 #include "common.h"
 #include "looks.h"
+#include "name.h"
 #include "MinHook.h"
 
 namespace ess {
@@ -106,12 +107,41 @@ template <class F>
 static F method(uint8_t* o, size_t slot) { return *(F*)(*(uint8_t**)o + slot); }
 static uint8_t* get(uint8_t* o, size_t slot) { return method<GetFn>(o, slot)(o); }
 
-static bool our_window_in_front() {
+static bool is_class(HWND w, const wchar_t* name) {
+    wchar_t c[64];
+    return w && GetClassNameW(w, c, 64) && !lstrcmpiW(c, name);
+}
+// The app's window counts as the game's, so a preset can be chosen there and loaded at once.
+static bool app_in_front() { return is_class(GetForegroundWindow(), APP_CLASS); }
+static bool typing_in_app() {
+    GUITHREADINFO g = {};
+    g.cbSize = sizeof g;
+    return GetGUIThreadInfo(GetWindowThreadProcessId(GetForegroundWindow(), nullptr), &g) && is_class(g.hwndFocus, L"Edit");
+}
+static bool key(int k) {
+    if (!(GetAsyncKeyState(k) & 0x8000)) return false;
     DWORD pid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &pid);
-    return pid == GetCurrentProcessId();
+    return pid == GetCurrentProcessId() || (app_in_front() && !typing_in_app());
 }
-static bool key(int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; }
+
+// The controller while the app is in front, if the game doesn't read it then.
+static WORD pad_behind_app() {
+    static DWORD at;
+    static WORD b;
+    const DWORD now = GetTickCount();
+    if (now - at < 30) return b;
+    at = now;
+    b = 0;
+    if (!app_in_front()) return 0;
+    for (DWORD u = 0; u < XUSER_MAX_COUNT; u++) {
+        const Pad& p = g_pads[u];
+        XINPUT_STATE st = {};
+        if (p.any ? now - p.at <= 300 : u != 0) continue;  // the game reads it; or there's none
+        if (xinput_read(u, &st) && (st.Gamepad.wButtons & XINPUT_GAMEPAD_LEFT_THUMB)) b |= st.Gamepad.wButtons;
+    }
+    return b;
+}
 
 // The double's face, or null while its model is being loaded.
 static uint8_t* face_of_double(uint8_t* data) {
@@ -159,13 +189,26 @@ static void store(const Look& l) {
     logf("look presets: %s number %d", a == ADD_NEW ? "saved as" : "saved already, as", p.id);
 }
 
-static void save(uint8_t* data) {
-    Look l = {};
-    if (!read_record(face_of_double(data), l.rec)) return logf("look presets: not saved, the character is still loading");
+static bool asked() {  // by the app, for the look there is now
+    static DWORD at;
+    if (GetTickCount() - at < 100) return false;
+    at = GetTickCount();
+    return looks_asked(data_dir());
+}
+static void answer(const Look& l) { logf("look presets: %s", looks_answer(data_dir(), l) ? "given to the app, to overwrite one" : "it couldn't be given to the app"); }
+
+static bool look_now(uint8_t* data, Look* out) {
+    Look& l = *out;
+    if (!read_record(face_of_double(data), l.rec)) return false;
     Preset p;
     if (g_back_id && !memcmp(l.rec, g_back, LOOK_RECORD) && looks_read(data_dir(), g_back_id, &p) && look_same(p.look.rec, g_back)) l = p.look;
     else memcpy(l.choice, data + DATA_STATE + STATE_CHOICES, sizeof l.choice);
-    store(l);
+    return true;
+}
+static void save(uint8_t* data) {
+    Look l = {};
+    if (look_now(data, &l)) store(l);
+    else logf("look presets: not saved, the character is still loading");
 }
 
 static void load(uint8_t* data) {
@@ -204,8 +247,8 @@ static void look_again(uint8_t* data) {
 
 static void buttons(uint8_t* data) {
     static bool was_save, was_load;
-    const bool front = our_window_in_front();
-    bool s = front && key(VK_F1), l = front && key(VK_F2);
+    const WORD behind = pad_behind_app();
+    bool s = key(VK_F1) || (behind & XINPUT_GAMEPAD_X), l = key(VK_F2) || (behind & XINPUT_GAMEPAD_Y);
     for (const Pad& p : g_pads) {
         if (!p.any || GetTickCount() - p.at > 300 || !(p.buttons & XINPUT_GAMEPAD_LEFT_THUMB)) continue;
         s = s || (p.buttons & XINPUT_GAMEPAD_X);
@@ -231,36 +274,39 @@ static void __fastcall hk_update(TAKES_SELF(uint8_t* top), float dt, bool active
         g_open = 1;
         buttons(data);
         look_again(data);
+        Look l = {};
+        if (asked() && look_now(data, &l)) answer(l);
     }
     o_update(top, dt, active, input);
 }
 
-static void save_playing(uint8_t* gm) {
+static bool look_playing(uint8_t* gm, Look* out) {
     uint8_t* chr = *(uint8_t**)(gm + GM_PLAYER);
     uint8_t* ctrl = chr ? get(chr, CHR_CTRL) : nullptr;
     uint8_t* model = ctrl ? get(ctrl, CTRL_MODEL) : nullptr;
     // Only a model that keeps its record the way a player's does.
-    Look l;
-    if (!model || method<uint8_t*>(model, MODEL_STORED) != g_stored || !look_from_record(get(model, MODEL_STORED), &l))
-        return logf("look presets: this character's look couldn't be read");
-    store(l);
+    return model && method<uint8_t*>(model, MODEL_STORED) == g_stored && look_from_record(get(model, MODEL_STORED), out);
 }
 
 static void __fastcall hk_camera(TAKES_SELF(uint8_t* self), float* dt) {
     o_camera(self, dt);
     static bool was, held;
     static DWORD since;
-    const bool down = key(VK_F1) && our_window_in_front();
+    const bool down = key(VK_F1);
     if (down && !was) {
         held = true;
         since = GetTickCount();
     }
     was = down;
     uint8_t* gm = *g_manager;
-    if (!down || screen_open() || !gm || *(int*)(gm + GM_STATE) != STATE_IN_WORLD || (gm[GM_TRANSITION] & 7)) held = false;
+    const bool playing = !screen_open() && gm && *(int*)(gm + GM_STATE) == STATE_IN_WORLD && !(gm[GM_TRANSITION] & 7);
+    Look l = {};
+    if (playing && asked() && look_playing(gm, &l)) answer(l);
+    if (!down || !playing) held = false;
     if (!held || GetTickCount() - since < 1000) return;
     held = false;
-    save_playing(gm);
+    if (look_playing(gm, &l)) store(l);
+    else logf("look presets: this character's look couldn't be read");
 }
 
 static uint8_t *g_update, *g_camera;  // null: not found, or not to be had
