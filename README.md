@@ -84,7 +84,7 @@ Something wrong? The log is `%LOCALAPPDATA%\ds2-essentials\log.txt`.
 
 ## Building it
 
-On Linux, with bash and [uv](https://docs.astral.sh/uv/): `APP_VERSION=1.2.0 ./build.sh`. It leaves the app, its folder of mods and the
+On Linux, with bash and [uv](https://docs.astral.sh/uv/): `APP_VERSION=1.3.0 ./build.sh`. It leaves the app, its folder of mods and the
 zips in `dist`. The same version always gives the same files, byte for byte, so anyone can compare them with a release (the zips
 themselves differ, as they hold the time).
 To release a version, change `VERSION` and `RELEASE_NOTES.md`: GitHub then builds and publishes it, and the app finds it there.
