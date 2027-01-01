@@ -1,10 +1,12 @@
 // The app: a small window that puts the mod (src/, an xinput1_3.dll) in the game's folder or takes it
 // out again, for Scholar of the First Sin and the original Dark Souls II, starts the game, and sets the
-// stick deadzone, the fixes and the look presets. Both DLLs are inside this exe, so it's all there is to download. The
-// games work the same with it closed.
+// stick deadzone, the fixes and the look presets. The games work the same with it closed.
+//
+// The two DLLs are in the folder MODS next to this exe, and not inside it: many antivirus programs take a program that
+// carries others for a virus. The exe knows the checksums of its own two and installs no others.
 //
 // When it opens it asks GitHub for the newest release, and nothing else. If that's newer, there's a button to
-// update; nothing is downloaded before it's pressed.
+// update; nothing is downloaded before it's pressed. The new exe then gets its DLLs (after_update).
 //
 // The settings are files in %LOCALAPPDATA%\ds2-essentials\ (src/deadzone.h, src/fixes.h, src/looks.h) that the DLL
 // reads; both games share them. While a fix is in place in a running game the DLL holds a named mutex,
@@ -34,12 +36,15 @@
 
 enum { ID_INSTALL = 101, ID_INSTALL2, ID_LAUNCH, ID_LAUNCH2, ID_DZ_ON, ID_DEAD_LESS, ID_DEAD_MORE, ID_ANTI_LESS, ID_ANTI_MORE,
        ID_JUMP, ID_LOGOS, ID_OFFLINE, ID_MENU, ID_CLICKS, ID_BORDERLESS, ID_LOOKS, ID_PRESET, ID_RENAME, ID_DELETE, ID_OVERWRITE, ID_IMPORT, ID_EXPORT, ID_NAME, ID_CREDITS, ID_UPDATE, ID_TIMER, ID_FAST };
-enum { NEWER_FOUND = WM_APP + 1, NEWER_HERE };  // from the threads that ask GitHub; lParam: a std::string, ours to delete
-enum { RES_X64 = 10, RES_X86, RES_CREDITS };
+enum { NEWER_FOUND = WM_APP + 1, NEWER_HERE, MODS_HERE };  // from the threads that ask GitHub; lParam: a std::string, ours to delete
+enum { RES_CREDITS = 12 };
 
 static const wchar_t* DLL = L"xinput1_3.dll";
 static const wchar_t* KEPT = L"xinput1_3.dll.before-ds2-essentials";  // another mod's, put back by Remove
 static const wchar_t* EXE = L"DarkSoulsII.exe";
+static const wchar_t* MODS = L"DS2 Essentials mods\\";  // (build.sh makes it)
+// In both of our DLLs. Also how the versions before 1.3.0 know this exe when they update to it: it has to be in here.
+static const char SELF[] = APP_NAME " " APP_VERSION " " DLL_MARK;
 
 static HWND g_wnd, g_install[2], g_launch[2], g_dz_on, g_dz_step[4], g_fix[7], g_preset, g_rename, g_delete, g_overwrite, g_import, g_export, g_name, g_credits, g_update;
 static std::wstring g_data;  // the settings folder, trailing backslash
@@ -99,7 +104,8 @@ struct Game {
     const wchar_t* steam_folder;
     const wchar_t* steam_id;
     const ess::GameVersion* version;
-    int dll;            // the resource
+    const char* dll;    // its file in MODS
+    uint32_t crc;       // that file's checksum, from build.sh
     const char* key;    // in games.txt, for a folder the user pointed to
     std::wstring dir;   // where DarkSoulsII.exe is, trailing backslash; empty: not found
     State state;
@@ -107,8 +113,8 @@ struct Game {
     ULONGLONG launched;  // when Launch was pressed, until the game is there
 };
 static Game g_games[2] = {
-    {L"DSII Scholar of the First Sin", L"Dark Souls II Scholar of the First Sin", L"335300", &ess::SCHOLAR, RES_X64, "scholar=", L"", MISSING, false, 0},
-    {L"DSII Vanilla", L"Dark Souls II", L"236430", &ess::ORIGINAL, RES_X86, "original=", L"", MISSING, false, 0},
+    {L"DSII Scholar of the First Sin", L"Dark Souls II Scholar of the First Sin", L"335300", &ess::SCHOLAR, "scholar.dll", CRC_X64, "scholar=", L"", MISSING, false, 0},
+    {L"DSII Vanilla", L"Dark Souls II", L"236430", &ess::ORIGINAL, "vanilla.dll", CRC_X86, "original=", L"", MISSING, false, 0},
 };
 
 // What the exe's header says: 64-bit or not, and its size in memory (versions.h). False: not a program.
@@ -130,6 +136,21 @@ static bool is_game(const std::wstring& dir, const Game& g) {
     return exe_header(dir + EXE, &x64, &size) && x64 == g.version->x64;
 }
 
+static std::wstring this_exe() {
+    wchar_t exe[MAX_PATH] = L"";
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    return exe;
+}
+static std::wstring mods_folder() {
+    const std::wstring exe = this_exe();
+    return exe.substr(0, exe.find_last_of(L"\\/") + 1) + MODS;
+}
+static bool right_dll(const Game& g, const std::string& dll) { return dll.find(SELF) != std::string::npos && ess::crc32(dll) == g.crc; }
+static std::string mod_file(const Game& g) {  // empty: it's not there, or not this version's
+    std::string dll;
+    return read_file(mods_folder() + widen(g.dll), dll) && right_dll(g, dll) ? dll : "";
+}
+
 static bool ours(const std::string& dll) { return dll.find(DLL_MARK) != std::string::npos; }
 
 static void look_at(Game& g) {
@@ -142,7 +163,7 @@ static void look_at(Game& g) {
     std::string there;
     const bool have = read_file(g.dir + DLL, there) && ours(there);
     if (size != g.version->image_size) g.state = have ? IDLE : UNKNOWN_VERSION;
-    else g.state = !have ? READY : there == resource(g.dll) ? INSTALLED : OLD;
+    else g.state = !have ? READY : right_dll(g, there) ? INSTALLED : OLD;
 }
 
 // Steam's folders: its own, and the libraries listed in libraryfolders.vdf ("path"  "D:\\Games").
@@ -224,6 +245,7 @@ static void see_running() {
 }
 
 // ---- in and out of the game's folder
+static void look_again();
 static std::wstring g_note;  // the line at the bottom
 static void note(const std::wstring& s) {
     g_note = s;
@@ -231,7 +253,15 @@ static void note(const std::wstring& s) {
 }
 static const wchar_t* NO_WRITE = L"Couldn't change the game's folder. Right-click this app, choose Run as administrator and try again.";
 
+static bool get_mods(int then);
 static void install(Game& g) {
+    const std::string data = mod_file(g);
+    if (data.empty()) {
+        const wchar_t* ask = L"The folder \"DS2 Essentials mods\" isn't next to this app, or it's from another version.\n\n"
+                             L"If you opened the app inside the zip, unzip everything first.\n\nDownload the mods from GitHub now?";
+        if (MessageBoxW(g_wnd, ask, widen(APP_NAME).c_str(), MB_OKCANCEL | MB_ICONQUESTION) == IDOK) get_mods(&g == &g_games[1]);
+        return;
+    }
     const std::wstring dll = g.dir + DLL, kept = g.dir + KEPT, fresh = dll + L".new";
     std::string there;
     const bool other = is_file(dll) && !(read_file(dll, there) && ours(there));
@@ -244,8 +274,7 @@ static void install(Game& g) {
               L"The other one will be kept aside, and comes back when you press Remove here.\n\nInstall?";
         if (MessageBoxW(g_wnd, ask.c_str(), widen(APP_NAME).c_str(), MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
     }
-    const std::string data = resource(g.dll);
-    if (data.empty() || !write_file(fresh, data)) {
+    if (!write_file(fresh, data)) {
         DeleteFileW(fresh.c_str());
         note(NO_WRITE);
         return;
@@ -375,11 +404,6 @@ static bool game_open() {
 }
 static const wchar_t* CLOSE_GAME = L"Close the game first, then press Update app.";
 
-static std::wstring this_exe() {
-    wchar_t exe[MAX_PATH] = L"";
-    GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    return exe;
-}
 // The new app takes this one's place under the same name and starts; it then updates the games' folders
 // (after_update). If a step fails, or the new one doesn't come up, this one goes back to its place and stays.
 static const wchar_t* STARTED = L"Local\\DS2EssentialsStarted";  // set by the new one
@@ -438,8 +462,30 @@ static bool just_updated(const wchar_t* line) {
     for (int i = 0; is_file(old) && !DeleteFileW(old.c_str()) && yes && i < 20; i++) Sleep(100);
     return yes;
 }
+static const wchar_t* NO_MODS = L"Couldn't download the mods. Get the whole zip from GitHub, or try again later.";
+static DWORD WINAPI download_mods(void*) {
+    tell_window(MODS_HERE, http_get(RELEASES L"download/v" + widen(APP_VERSION) + L"/Download-DS2-Essentials-" + widen(APP_VERSION) + L".zip"));
+    return 0;
+}
+static int g_mods_then;  // what follows once they're here: 0 or 1, install in that game; AFTER_UPDATE
+enum { AFTER_UPDATE = 2 };
+static bool get_mods(int then) {  // false: not a released version, so there's nothing to get
+    ess::Version v;
+    if (g_updating) return true;
+    if (!ess::version_parse(APP_VERSION, &v)) return note(L"This is a test version. Unzip its whole zip, and open the app from there."), false;
+    g_updating = true;
+    g_mods_then = then;
+    note(L"Downloading the mods...");
+    in_background(download_mods, nullptr);
+    return true;
+}
 static void after_update() {  // where our DLL already is
     bool all = true;
+    for (const Game& g : g_games) all = all && !mod_file(g).empty();
+    if (!all) {  // the old version only brought this exe
+        get_mods(AFTER_UPDATE);
+        return;
+    }
     const bool open = game_open();
     for (Game& g : g_games) {
         if (g.state != OLD) continue;
@@ -448,6 +494,27 @@ static void after_update() {  // where our DLL already is
         all = all && g.state == INSTALLED;
     }
     note(L"Updated to version " + widen(APP_VERSION) + (all ? L"." : L". Close the game and press Update next to it, to finish there too."));
+}
+static void mods_here(const std::string& zip) {  // both or neither
+    std::string dll[2];
+    for (int i = 0; i < 2; i++) {
+        dll[i] = ess::unzip_file(zip, to_utf8(MODS) + g_games[i].dll);
+        if (!right_dll(g_games[i], dll[i])) return note(NO_MODS);
+    }
+    const std::wstring folder = mods_folder();
+    CreateDirectoryW(folder.c_str(), nullptr);
+    for (int i = 0; i < 2; i++) {
+        const std::wstring path = folder + widen(g_games[i].dll), fresh = path + L".new";
+        if (!write_file(fresh, dll[i]) || !MoveFileExW(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(fresh.c_str());
+            return note(L"Couldn't save the mods next to this app. Move it to another folder and try again.");
+        }
+    }
+    look_again();
+    if (g_mods_then == AFTER_UPDATE) after_update();
+    else if (game_open()) note(L"Close the game first, then press Install.");
+    else install(g_games[g_mods_then]);
+    look_again();
 }
 
 // ---- the settings
@@ -1062,10 +1129,12 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (LOWORD(wp) != WA_INACTIVE && g_credits) look_again();
         return DefWindowProcW(w, m, wp, lp);
     case NEWER_FOUND:
-    case NEWER_HERE: {
+    case NEWER_HERE:
+    case MODS_HERE: {
         std::string* s = (std::string*)lp;
         if (m == NEWER_FOUND) g_newer = *s;
-        else g_updating = false, become(*s);
+        else if (g_updating = false; m == NEWER_HERE) become(*s);
+        else mods_here(*s);
         delete s;
         if (IsWindow(w)) refresh(), InvalidateRect(w, nullptr, FALSE);
         break;

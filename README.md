@@ -6,7 +6,7 @@ Small mods for **Dark Souls II** on PC, for playing **offline**. One app, nothin
 > **Don't play online with it.** Playing online with mods can get you banned. The game is kept offline from the start, as long
 > as "Game starts offline" is on. To play online, press **Remove** first.
 
-**[Download the latest version](../../releases/latest)**
+**[Download the latest version](../../releases/latest)** (the zip whose name starts with "Download")
 
 <img src="docs/window.png" width="520" alt="The DS2 Essentials window: both games with Install or Remove, a switch for each mod, the look presets and the stick deadzone">
 
@@ -63,7 +63,7 @@ seconds before you change it by hand, or the change can be undone.
 
 ## How to use it
 
-1. Unzip, and open `DS2 Essentials.exe`. It finds the games by itself; if not, press **Find...**
+1. Unzip everything, keep the folder `DS2 Essentials mods` next to the app, and open `DS2 Essentials.exe`. It finds the games by itself; if not, press **Find...**
 2. Press **Install** next to your game, and start the game.
 
 The window can be closed: the mods keep working without it. To undo everything, press **Remove**.
@@ -84,7 +84,9 @@ Something wrong? The log is `%LOCALAPPDATA%\ds2-essentials\log.txt`.
 
 ## Building it
 
-On Linux, with bash and [uv](https://docs.astral.sh/uv/): `APP_VERSION=1.2.0 ./build.sh`. It leaves the app and the zip in `dist`.
+On Linux, with bash and [uv](https://docs.astral.sh/uv/): `APP_VERSION=1.2.0 ./build.sh`. It leaves the app, its folder of mods and the
+zips in `dist`. The same version always gives the same files, byte for byte, so anyone can compare them with a release (the zips
+themselves differ, as they hold the time).
 To release a version, change `VERSION` and `RELEASE_NOTES.md`: GitHub then builds and publishes it, and the app finds it there.
 `tests/run.sh` runs the quick checks. `tests/standin` checks the mods inside the code of your own copy of the game, under Wine.
 

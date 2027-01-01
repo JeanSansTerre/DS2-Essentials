@@ -43,13 +43,28 @@ int main(int argc, char** argv) {
             check(got.empty() || got == data, "one with a broken byte");
         }
     }
-    if (argc > 2) {
-        std::string z;
-        FILE* f = fopen(argv[1], "rb");
-        char buf[65536];
-        for (size_t n; f && (n = fread(buf, 1, sizeof buf, f)) > 0;) z.append(buf, n);
-        const std::string app = unzip_only(z);
-        check(app.compare(0, 2, "MZ") == 0 && app.find(std::string(APP_NAME " ") + argv[2] + " " DLL_MARK) != std::string::npos, "the built zip holds the app");
+    check(unzip_file(good, "a.exe") == data && unzip_file(good, "b.exe").empty(), "a file by its name");
+    if (argc > 2) {  // the zips of build.sh: the folder they're in, and the version
+        auto read = [&](const char* name) {
+            std::string z;
+            FILE* f = fopen((std::string(argv[1]) + "/" + name + argv[2] + ".zip").c_str(), "rb");
+            char buf[65536];
+            for (size_t n; f && (n = fread(buf, 1, sizeof buf, f)) > 0;) z.append(buf, n);
+            if (f) fclose(f);
+            return z;
+        };
+        const std::string mark = std::string(APP_NAME " ") + argv[2] + " " DLL_MARK, all = read("Download-DS2-Essentials-");
+        auto is_ours = [&](const std::string& s) { return s.compare(0, 2, "MZ") == 0 && s.find(mark) != std::string::npos; };
+        // The versions up to 1.2.0 take the update only if it's the zip's one file, with this mark in it.
+        const std::string app = unzip_only(read("DS2-Essentials-"));
+        check(is_ours(app), "the update's zip holds the app");
+        check(unzip_only(all).empty() && unzip_file(all, APP_NAME ".exe") == app, "the download holds the same app");
+        for (const char* dll : {"scholar.dll", "vanilla.dll"}) {
+            const std::string d = unzip_file(all, std::string(APP_NAME " mods\\") + dll);
+            check(is_ours(d), dll);
+            check(app.find(d) == std::string::npos, "the app doesn't carry it");
+        }
+        for (size_t n = 0; n < all.size(); n += 99991) check(unzip_file(all.substr(0, n), APP_NAME " mods\\vanilla.dll").empty(), "a download that's cut off");
     }
     if (!fails) printf("update ok\n");
     return fails;
