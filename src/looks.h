@@ -196,7 +196,8 @@ inline void looks_bring(const wchar_t* dir, const wchar_t* from) {
     for (const Preset& p : looks_all(from)) {
         char given[24];
         snprintf(given, sizeof given, "Preset %d", p.id);
-        if (looks_add(dir, p.look, &q) != ADD_NEW) continue;
+        // (an imported one that waits for its shape has to go on waiting)
+        if (looks_add(dir, p.look, &q, p.waiting ? &p.sliders : nullptr) != ADD_NEW) continue;
         if (strcmp(p.name, given)) looks_rename(dir, q.id, p.name);
         if (p.id == chosen.id) looks_choose(dir, q.id);
     }
