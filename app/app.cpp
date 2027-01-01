@@ -30,9 +30,10 @@
 #include "../src/looks.h"
 #include "../src/name.h"
 #include "../src/versions.h"
+#include "../src/ds2cp.h"
 
 enum { ID_INSTALL = 101, ID_INSTALL2, ID_LAUNCH, ID_LAUNCH2, ID_DZ_ON, ID_DEAD_LESS, ID_DEAD_MORE, ID_ANTI_LESS, ID_ANTI_MORE,
-       ID_JUMP, ID_LOGOS, ID_OFFLINE, ID_MENU, ID_CLICKS, ID_LOOKS, ID_PRESET, ID_RENAME, ID_DELETE, ID_OVERWRITE, ID_NAME, ID_CREDITS, ID_UPDATE, ID_TIMER, ID_FAST };
+       ID_JUMP, ID_LOGOS, ID_OFFLINE, ID_MENU, ID_CLICKS, ID_LOOKS, ID_PRESET, ID_RENAME, ID_DELETE, ID_OVERWRITE, ID_IMPORT, ID_EXPORT, ID_NAME, ID_CREDITS, ID_UPDATE, ID_TIMER, ID_FAST };
 enum { NEWER_FOUND = WM_APP + 1, NEWER_HERE };  // from the threads that ask GitHub; lParam: a std::string, ours to delete
 enum { RES_X64 = 10, RES_X86, RES_CREDITS };
 
@@ -40,7 +41,7 @@ static const wchar_t* DLL = L"xinput1_3.dll";
 static const wchar_t* KEPT = L"xinput1_3.dll.before-ds2-essentials";  // another mod's, put back by Remove
 static const wchar_t* EXE = L"DarkSoulsII.exe";
 
-static HWND g_wnd, g_install[2], g_launch[2], g_dz_on, g_dz_step[4], g_fix[6], g_preset, g_rename, g_delete, g_overwrite, g_name, g_credits, g_update;
+static HWND g_wnd, g_install[2], g_launch[2], g_dz_on, g_dz_step[4], g_fix[6], g_preset, g_rename, g_delete, g_overwrite, g_import, g_export, g_name, g_credits, g_update;
 static std::wstring g_data;  // the settings folder, trailing backslash
 
 // ---- small helpers
@@ -541,8 +542,8 @@ static HWND g_hot;  // the button under the mouse
 static int px(int v) { return MulDiv(v, g_dpi, 96); }
 static const int MARGIN = 20, W = 480, ROW = 34, BUTTON_H = 30, BUTTON_W = 100, GAP = 8;
 static const int GAMES_TOP = 62, GAME_H = 50, GAMES_H = 2 * GAME_H;
-static const int FIX_TOP = GAMES_TOP + GAMES_H + 16, HINT_TOP = FIX_TOP + 7 * ROW - 2, FIX_H = 7 * ROW + 36;
-static const int PRESET_TOP = FIX_TOP + 6 * ROW, PRESET_X = MARGIN + 18, SMALL_W = 80, OVER_W = 92, PRESET_W = W - 18 - 2 * (SMALL_W + GAP) - OVER_W - GAP;
+static const int FIX_TOP = GAMES_TOP + GAMES_H + 16, HINT_TOP = FIX_TOP + 8 * ROW - 2, FIX_H = 8 * ROW + 36;
+static const int PRESET_TOP = FIX_TOP + 6 * ROW, PRESET_X = MARGIN + 18, PRESET_W = W - 18, SMALL_W = (PRESET_W - 4 * GAP) / 5;
 static const int STEP_W = 34, VALUE_W = 56, STEP_X = MARGIN + W - 2 * STEP_W - VALUE_W;
 static const int DZ_TOP = FIX_TOP + FIX_H + 16, DZ_H = 3 * ROW + 4;
 static const int NOTE_TOP = DZ_TOP + DZ_H + 13, NOTE_H = 40, HEIGHT = NOTE_TOP + NOTE_H + 6;
@@ -576,6 +577,8 @@ static void refresh() {
     set_button(g_preset, p ? widen(p->name).c_str() : L"No look saved yet", p != nullptr);
     set_button(g_rename, g_renaming ? L"OK" : L"Rename", p != nullptr);
     set_button(g_delete, g_renaming ? L"Cancel" : L"Delete", p != nullptr);
+    set_button(g_import, L"Import", !g_renaming);
+    set_button(g_export, L"Export", p != nullptr && !g_renaming);
     set_button(g_overwrite, g_sure ? L"Sure?" : g_taking ? L"..." : L"Overwrite", p != nullptr && !g_renaming && !g_taking);
     set_button(g_credits, L"Credits", true);
     set_button(g_update, g_updating ? L"Updating..." : L"Update app", !g_updating);
@@ -898,6 +901,76 @@ static void overwrite_goes_on() {  // every 100 ms
     if (!g_sure && !g_taking) KillTimer(g_wnd, ID_FAST);
 }
 
+// Import and Export: the Shopping Mod's .ds2cp files.
+static const wchar_t* CP_FILTER = L"Look presets (*.ds2cp)\0*.ds2cp\0";
+static void import_presets() {
+    std::vector<wchar_t> names(32768);
+    OPENFILENAMEW o{};
+    o.lStructSize = sizeof o;
+    o.hwndOwner = g_wnd;
+    o.lpstrFilter = CP_FILTER;
+    o.lpstrFile = names.data();
+    o.nMaxFile = (DWORD)names.size();
+    o.lpstrTitle = L"Import look presets";
+    o.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | OFN_EXPLORER | OFN_ALLOWMULTISELECT;
+    if (!GetOpenFileNameW(&o)) return;
+    std::vector<std::wstring> files;  // one path, or a folder and the names in it
+    for (const wchar_t* p = names.data(); *p; p += lstrlenW(p) + 1) files.push_back(p);
+    if (files.size() > 1) {
+        std::wstring folder = files[0];
+        if (folder.back() != L'\\') folder += L'\\';
+        files.erase(files.begin());
+        for (std::wstring& f : files) f = folder + f;
+    }
+    int done = 0;
+    std::wstring last, bad;
+    for (const std::wstring& f : files) {
+        ess::Look l;
+        ess::Sliders s;
+        ess::Preset p;
+        std::string text, name;
+        const std::wstring file = f.substr(f.find_last_of(L'\\') + 1);
+        if (!read_file(f, text) || text.size() > 100000 || !ess::cp_read(text, &l, &s, &name)) {
+            bad = L"Couldn't import " + file + L": it isn't a look preset of the Shopping Mod.";
+            continue;
+        }
+        if (name.empty()) name = ess::cp_cut(to_utf8(file.substr(0, file.find_last_of(L'.'))), 40);
+        if (ess::looks_add(g_data.c_str(), l, &p, &s, name.c_str()) == ess::ADD_FAILED || !ess::looks_choose(g_data.c_str(), p.id)) {
+            bad = L"Couldn't save " + file + L" as a preset.";
+            continue;
+        }
+        done++;
+        last = widen(p.name);
+    }
+    if (!bad.empty()) note(bad);
+    else if (done) note(L"Imported " + (done > 1 ? std::to_wstring(done) + L" presets" : last) + L". Load " + (done > 1 ? L"the chosen one" : L"it") + L" in character creation with L3+Y or F2.");
+}
+static void export_preset() {
+    load_presets();
+    const ess::Preset* c = chosen_preset();
+    if (!c) return;
+    const ess::Preset p = *c;
+    const std::wstring name = widen(p.name);
+    if (!p.has_sliders)  // only the game can work them out, and it does that by itself
+        return note(L"The game has to prepare it first: open character creation or play a character, then press Export again.");
+    wchar_t path[MAX_PATH] = L"";
+    for (size_t i = 0, n = 0; i < name.size() && n < 60; i++)
+        if (name[i] >= 32 && !wcschr(L"<>:\"/\\|?*", name[i])) path[n++] = name[i];
+    OPENFILENAMEW o{};
+    o.lStructSize = sizeof o;
+    o.hwndOwner = g_wnd;
+    o.lpstrFilter = CP_FILTER;
+    o.lpstrFile = path;
+    o.nMaxFile = MAX_PATH;
+    o.lpstrDefExt = L"ds2cp";
+    o.lpstrTitle = L"Export a look preset";
+    o.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+    if (!GetSaveFileNameW(&o)) return;
+    const std::wstring file = path;
+    note(write_file(file, ess::cp_write(p.look, p.sliders, p.name)) ? L"Exported " + name + L" to " + file.substr(file.find_last_of(L'\\') + 1) + L"."
+                                                                    : L"Couldn't write " + file + L".");
+}
+
 static void pressed(int id) {
     if (g_sure && id != ID_OVERWRITE) g_sure = 0, note(L"");
     if (id == ID_INSTALL || id == ID_INSTALL2) {
@@ -931,6 +1004,10 @@ static void pressed(int id) {
         else delete_preset();
     } else if (id == ID_OVERWRITE) {
         overwrite();
+    } else if (id == ID_IMPORT) {
+        import_presets();
+    } else if (id == ID_EXPORT) {
+        export_preset();
     } else if (id == IDOK || id == IDCANCEL) {  // Enter and Escape
         end_rename(id == IDOK);
     } else if (id >= ID_JUMP && id <= ID_LOOKS) {
@@ -1077,9 +1154,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR line, int show) {
                            px(18), g_wnd, (HMENU)(INT_PTR)ID_NAME, inst, nullptr);
     SendMessageW(g_name, WM_SETFONT, (WPARAM)g_font, FALSE);
     SendMessageW(g_name, EM_SETLIMITTEXT, 40, 0);
-    g_overwrite = button(right - 2 * (SMALL_W + GAP) - OVER_W, PRESET_TOP, OVER_W, ID_OVERWRITE);
-    g_rename = button(right - 2 * SMALL_W - GAP, PRESET_TOP, SMALL_W, ID_RENAME);
-    g_delete = button(right - SMALL_W, PRESET_TOP, SMALL_W, ID_DELETE);
+    HWND* const small[5] = {&g_overwrite, &g_rename, &g_delete, &g_import, &g_export};
+    const int small_id[5] = {ID_OVERWRITE, ID_RENAME, ID_DELETE, ID_IMPORT, ID_EXPORT};
+    for (int i = 0; i < 5; i++)
+        *small[i] = button(i == 4 ? right - SMALL_W : PRESET_X + i * (SMALL_W + GAP), PRESET_TOP + ROW, SMALL_W, small_id[i]);
     g_dz_on = button(right - BUTTON_W, DZ_TOP, BUTTON_W, ID_DZ_ON);
     for (int i = 0; i < 4; i++) g_dz_step[i] = button(i % 2 ? right - STEP_W : STEP_X, DZ_TOP + (1 + i / 2) * ROW, STEP_W, ID_DEAD_LESS + i);
     g_credits = button(right - BUTTON_W, 15, BUTTON_W, ID_CREDITS);
