@@ -27,8 +27,9 @@ Install puts all of these in the game, and each can be turned on or off in the a
 - **Faster menu**: the title screen goes on to the main menu by itself, without waiting for a button.
 - **No double-click** (mouse): the game waits after each click to see if a second one comes. With this on, a click counts
   at once.
-- **Borderless window**, off until you turn it on: with the game set to windowed in its own options, its window fills the
-  screen without a title bar or edges, so you can switch to other windows at once. Pick your screen's resolution in the game.
+- **Borderless window**: with the game set to windowed in its own options, its window fills the screen without a title bar or
+  edges, so you can switch to other windows at once. Any resolution works, and your screen's own is the sharpest. A picture of
+  another shape keeps it, with black bars. Full screen stays as it is.
 - **Look presets**: save a character's look and put it back on a new character, see below.
 - **Stick deadzone** (controller only): takes away the game's large dead zone, so small stick movements count. If you already
   set a deadzone somewhere else, such as in Steam's controller settings, keep only one of the two.

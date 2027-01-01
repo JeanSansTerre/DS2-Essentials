@@ -28,7 +28,7 @@ dll() {  # x64|x86
         "${zig[@]}" c++ -std=c++17 "${flags[@]}" -c "$s" -o "$o/$(basename "$s").o" & pids+=($!)
     done
     for s in "${pids[@]}"; do wait "$s"; done
-    "${zig[@]}" c++ -target "$target-windows-gnu" -shared -o "$o/out/xinput1_3.dll" "$o"/*.o "$here/src/xinput_$1.def" -luser32 -lshell32 -lkernel32
+    "${zig[@]}" c++ -target "$target-windows-gnu" -shared -o "$o/out/xinput1_3.dll" "$o"/*.o "$here/src/xinput_$1.def" -luser32 -lshell32 -lole32 -luuid -lgdi32 -lkernel32
     python3 "$here/normalize_pe.py" "$o/out/xinput1_3.dll"
     cp "$o/out/xinput1_3.dll" "$out/dll/$1.dll"
 }

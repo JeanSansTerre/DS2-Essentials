@@ -9,17 +9,17 @@ static void check(bool ok, const char* what) {
 }
 int main() {
     Fixes f, r;
-    check(f.jump && f.logos && f.offline && f.menu && f.clicks && f.looks && !f.borderless, "all on without a file, but the borderless window");
+    check(f.jump && f.logos && f.offline && f.menu && f.clicks && f.looks && f.borderless, "all on without a file");
     char t[128];
-    f.jump = f.offline = f.menu = f.clicks = f.looks = false, f.borderless = true;
+    f.jump = f.offline = f.menu = f.clicks = f.looks = f.borderless = false;
     fixes_format(f, t, sizeof t);
-    check(fixes_parse(t, &r) && !r.jump && r.logos && !r.offline && !r.menu && !r.clicks && !r.looks && r.borderless, "the settings come back as saved");
+    check(fixes_parse(t, &r) && !r.jump && r.logos && !r.offline && !r.menu && !r.clicks && !r.looks && !r.borderless, "the settings come back as saved");
     check(!fixes_parse("jumpfix=1\nskip", &r) && !r.jump, "half a file changes nothing");
     check(fixes_parse("jumpfix=0\nskiplogos=0\noffline=0\n", &r) && !r.offline && r.menu, "a file from test 1: the menu is on");
     check(fixes_parse("jumpfix=0\nskiplogos=0\noffline=0\nfastermenu=0\n", &r) && !r.menu && r.clicks, "a file from test 3: the clicks are on");
     check(fixes_parse("jumpfix=0\nskiplogos=0\noffline=0\nfastermenu=0\nnodoubleclickdelay=0\n", &r) && !r.clicks && r.looks, "a file from 1.0: the look presets are on");
-    check(fixes_parse("jumpfix=1\nskiplogos=1\noffline=1\nfastermenu=1\nnodoubleclickdelay=1\nlookpresets=0\n", &r) && !r.looks && !r.borderless,
-          "a file from 1.2: no borderless window");
+    check(fixes_parse("jumpfix=1\nskiplogos=1\noffline=1\nfastermenu=1\nnodoubleclickdelay=1\nlookpresets=0\n", &r) && !r.looks && r.borderless,
+          "a file from 1.2: the borderless window is on");
     uint8_t c[JUMP_CODE_SIZE];
     jump_code_x64(c, 0x1122334455667788, 0x99AABBCCDDEEFF00);
     for (int at : {10, 22, 34}) check(c[at - 2] == 0x74 && c[at + c[at - 1]] == 0x58, "x64: a null goes to the pop");

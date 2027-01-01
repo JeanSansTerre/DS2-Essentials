@@ -8,8 +8,7 @@
 namespace ess {
 
 struct Fixes {
-    bool jump = true, logos = true, offline = true, menu = true, clicks = true, looks = true;  // on without a settings file: installing is enough
-    bool borderless = false;  // changes what the game looks like, so only when asked for
+    bool jump = true, logos = true, offline = true, menu = true, clicks = true, looks = true, borderless = true;  // on without a settings file: installing is enough
 };
 
 // fixes.txt in the data folder. The app writes it, the DLL reads it.
@@ -19,7 +18,7 @@ inline int fixes_format(const Fixes& f, char* out, size_t n) {
 }
 // False: not a whole file of ours, *out is left as it was.
 inline bool fixes_parse(const char* text, Fixes* out) {
-    int jump, logos, offline, menu = 1, clicks = 1, looks = 1, borderless = 0;  // older files end before these
+    int jump, logos, offline, menu = 1, clicks = 1, looks = 1, borderless = 1;  // older files end before these
     if (sscanf(text, "jumpfix=%d skiplogos=%d offline=%d fastermenu=%d nodoubleclickdelay=%d lookpresets=%d borderless=%d", &jump, &logos, &offline, &menu, &clicks, &looks,
                &borderless) < 3) return false;
     out->jump = jump != 0;

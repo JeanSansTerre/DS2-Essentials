@@ -943,7 +943,7 @@ static void pressed(int id) {
         on = !on;
         note(!save_fixes() ? L"Couldn't save the setting."
              : id == ID_CLICKS ? (on ? L"Mouse clicks count at once. Actions on a double click no longer work: put them on another key in the game." : L"")
-             : id == ID_BORDERLESS ? (on ? L"Set the game to windowed in its own options, at your screen's resolution. Then it fills the screen." : L"")
+             : id == ID_BORDERLESS ? (on ? L"With the game set to windowed in its own options, it fills the screen, at any resolution." : L"")
              : id == ID_JUMP || id == ID_LOOKS || !(g_games[0].running || g_games[1].running) ? L""
              : id == ID_MENU ? L"That counts from the next title screen." : L"That counts from the next time the game starts.");
     } else if (id == ID_CREDITS) {
