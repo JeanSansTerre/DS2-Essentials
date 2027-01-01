@@ -27,6 +27,8 @@ Install puts all of these in the game, and each can be turned on or off in the a
 - **Faster menu**: the title screen goes on to the main menu by itself, without waiting for a button.
 - **No double-click** (mouse): the game waits after each click to see if a second one comes. With this on, a click counts
   at once.
+- **Borderless window**, off until you turn it on: with the game set to windowed in its own options, its window fills the
+  screen without a title bar or edges, so you can switch to other windows at once. Pick your screen's resolution in the game.
 - **Look presets**: save a character's look and put it back on a new character, see below.
 - **Stick deadzone** (controller only): takes away the game's large dead zone, so small stick movements count. If you already
   set a deadzone somewhere else, such as in Steam's controller settings, keep only one of the two.
@@ -87,6 +89,8 @@ To release a version, change `VERSION` and `RELEASE_NOTES.md`: GitHub then build
 - Shilkey (borgCode) for the faster menu and the double-click mod in [SilkySouls2](https://github.com/borgCode/SilkySouls2)
 - reeleese for [DS2 Photo Mode](https://github.com/reeleese/DS2-Photo-Mode), which this is partly built on
 - KrossX for [Durazno](https://github.com/KrossX/Durazno), whose way of handling the deadzone the stick deadzone follows (none of its
+  code is used)
+- adamk33n3r for [GoBorderless](https://github.com/adamk33n3r/GoBorderless), which the borderless window takes after (none of its
   code is used)
 
 Made with Claude by Anthropic. Apache License 2.0 (`LICENSE.txt`); the others' licences are in `NOTICE.txt` and `third_party`, and

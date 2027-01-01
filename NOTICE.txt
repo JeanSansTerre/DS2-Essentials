@@ -19,5 +19,8 @@ Changed here: only its controller DLL and log are left, reworked, and the other 
 Stick deadzone: works the way Durazno by KrossX does; none of Durazno's code is in here.
   https://github.com/KrossX/Durazno
 
+Borderless window: takes after GoBorderless by adamk33n3r; none of its code is in here.
+  https://github.com/adamk33n3r/GoBorderless
+
 MinHook by Tsuda Kageyu (BSD-2-Clause).   https://github.com/TsudaKageyu/minhook
 ProggyForever font, from Dear ImGui (MIT).   https://github.com/ocornut/imgui

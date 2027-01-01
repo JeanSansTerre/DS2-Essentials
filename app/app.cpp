@@ -32,7 +32,7 @@
 #include "../src/versions.h"
 
 enum { ID_INSTALL = 101, ID_INSTALL2, ID_LAUNCH, ID_LAUNCH2, ID_DZ_ON, ID_DEAD_LESS, ID_DEAD_MORE, ID_ANTI_LESS, ID_ANTI_MORE,
-       ID_JUMP, ID_LOGOS, ID_OFFLINE, ID_MENU, ID_CLICKS, ID_LOOKS, ID_PRESET, ID_RENAME, ID_DELETE, ID_OVERWRITE, ID_NAME, ID_CREDITS, ID_UPDATE, ID_TIMER, ID_FAST };
+       ID_JUMP, ID_LOGOS, ID_OFFLINE, ID_MENU, ID_CLICKS, ID_BORDERLESS, ID_LOOKS, ID_PRESET, ID_RENAME, ID_DELETE, ID_OVERWRITE, ID_NAME, ID_CREDITS, ID_UPDATE, ID_TIMER, ID_FAST };
 enum { NEWER_FOUND = WM_APP + 1, NEWER_HERE };  // from the threads that ask GitHub; lParam: a std::string, ours to delete
 enum { RES_X64 = 10, RES_X86, RES_CREDITS };
 
@@ -40,7 +40,7 @@ static const wchar_t* DLL = L"xinput1_3.dll";
 static const wchar_t* KEPT = L"xinput1_3.dll.before-ds2-essentials";  // another mod's, put back by Remove
 static const wchar_t* EXE = L"DarkSoulsII.exe";
 
-static HWND g_wnd, g_install[2], g_launch[2], g_dz_on, g_dz_step[4], g_fix[6], g_preset, g_rename, g_delete, g_overwrite, g_name, g_credits, g_update;
+static HWND g_wnd, g_install[2], g_launch[2], g_dz_on, g_dz_step[4], g_fix[7], g_preset, g_rename, g_delete, g_overwrite, g_name, g_credits, g_update;
 static std::wstring g_data;  // the settings folder, trailing backslash
 
 // ---- small helpers
@@ -452,7 +452,7 @@ static void after_update() {  // where our DLL already is
 // ---- the settings
 static ess::Deadzone g_dz;
 static ess::Fixes g_fixes;
-static bool g_dz_working, g_jump_working, g_offline_working;  // in place in a running game now
+static bool g_dz_working, g_jump_working, g_offline_working, g_borderless_working;  // in place in a running game now
 
 static bool save_deadzone() {
     char text[128];
@@ -541,8 +541,8 @@ static HWND g_hot;  // the button under the mouse
 static int px(int v) { return MulDiv(v, g_dpi, 96); }
 static const int MARGIN = 20, W = 480, ROW = 34, BUTTON_H = 30, BUTTON_W = 100, GAP = 8;
 static const int GAMES_TOP = 62, GAME_H = 50, GAMES_H = 2 * GAME_H;
-static const int FIX_TOP = GAMES_TOP + GAMES_H + 16, HINT_TOP = FIX_TOP + 7 * ROW - 2, FIX_H = 7 * ROW + 36;
-static const int PRESET_TOP = FIX_TOP + 6 * ROW, PRESET_X = MARGIN + 18, SMALL_W = 80, OVER_W = 92, PRESET_W = W - 18 - 2 * (SMALL_W + GAP) - OVER_W - GAP;
+static const int FIX_TOP = GAMES_TOP + GAMES_H + 16, HINT_TOP = FIX_TOP + 8 * ROW - 2, FIX_H = 8 * ROW + 36;
+static const int PRESET_TOP = FIX_TOP + 7 * ROW, PRESET_X = MARGIN + 18, SMALL_W = 80, OVER_W = 92, PRESET_W = W - 18 - 2 * (SMALL_W + GAP) - OVER_W - GAP;
 static const int STEP_W = 34, VALUE_W = 56, STEP_X = MARGIN + W - 2 * STEP_W - VALUE_W;
 static const int DZ_TOP = FIX_TOP + FIX_H + 16, DZ_H = 3 * ROW + 4;
 static const int NOTE_TOP = DZ_TOP + DZ_H + 13, NOTE_H = 40, HEIGHT = NOTE_TOP + NOTE_H + 6;
@@ -569,8 +569,8 @@ static void refresh() {
         const int v = i < 2 ? g_dz.dead : g_dz.anti;
         set_button(g_dz_step[i], i % 2 ? L"+" : L"-", i % 2 ? v < ess::DEADZONE_MAX : v > 0);
     }
-    const bool on[6] = {g_fixes.jump, g_fixes.logos, g_fixes.offline, g_fixes.menu, g_fixes.clicks, g_fixes.looks};
-    for (int i = 0; i < 6; i++) set_button(g_fix[i], on[i] ? L"Turn off" : L"Turn on", true);
+    const bool on[7] = {g_fixes.jump, g_fixes.logos, g_fixes.offline, g_fixes.menu, g_fixes.clicks, g_fixes.borderless, g_fixes.looks};
+    for (int i = 0; i < 7; i++) set_button(g_fix[i], on[i] ? L"Turn off" : L"Turn on", true);
     if (!g_renaming && load_presets()) InvalidateRect(g_wnd, nullptr, FALSE);
     const ess::Preset* p = chosen_preset();
     set_button(g_preset, p ? widen(p->name).c_str() : L"No look saved yet", p != nullptr);
@@ -580,12 +580,15 @@ static void refresh() {
     set_button(g_credits, L"Credits", true);
     set_button(g_update, g_updating ? L"Updating..." : L"Update app", !g_updating);
     if (!!(GetWindowLongW(g_update, GWL_STYLE) & WS_VISIBLE) == g_newer.empty()) ShowWindow(g_update, g_newer.empty() ? SW_HIDE : SW_SHOWNA);
-    const bool dz = held_by_game(DEADZONE_SIGNAL), jump = held_by_game(JUMPFIX_SIGNAL), offline = held_by_game(OFFLINE_SIGNAL);
-    if (dz != g_dz_working || jump != g_jump_working || offline != g_offline_working || was[0] != g_games[0].running || was[1] != g_games[1].running)
+    const bool dz = held_by_game(DEADZONE_SIGNAL), jump = held_by_game(JUMPFIX_SIGNAL), offline = held_by_game(OFFLINE_SIGNAL),
+               borderless = held_by_game(BORDERLESS_SIGNAL);
+    if (dz != g_dz_working || jump != g_jump_working || offline != g_offline_working || borderless != g_borderless_working ||
+        was[0] != g_games[0].running || was[1] != g_games[1].running)
         InvalidateRect(g_wnd, nullptr, FALSE);
     g_dz_working = dz;
     g_jump_working = jump;
     g_offline_working = offline;
+    g_borderless_working = borderless;
 }
 static void look_again() {  // at the games' folders
     for (Game& g : g_games) look_at(g);
@@ -683,7 +686,8 @@ static void paint(HWND w) {
         !g_fixes.offline ? L"Game goes online with Steam" : g_offline_working ? L"Game starts offline, working in game" : L"Game starts offline");
     row(FIX_TOP, 3, g_fixes.menu, g_fixes.menu ? L"Faster menu on" : L"Faster menu off");
     row(FIX_TOP, 4, g_fixes.clicks, g_fixes.clicks ? L"No double-click on" : L"No double-click off");
-    row(FIX_TOP, 5, g_fixes.looks, g_fixes.looks ? L"Look presets on" : L"Look presets off");
+    row(FIX_TOP, 5, g_fixes.borderless, L"Borderless window" + state(g_fixes.borderless, g_borderless_working));
+    row(FIX_TOP, 6, g_fixes.looks, g_fixes.looks ? L"Look presets on" : L"Look presets off");
     const wchar_t* hints[2] = {L"Character creation: L3+X or F1 saves, L3+Y or F2 loads", L"While playing: hold F1 to save your character's look"};
     for (int i = 0; i < 2; i++)
         draw_text(dc, g_font, DIM, g_renaming ? (i ? L"" : L"Type a name, then press Enter.") : !g_fixes.looks ? (i ? L"" : L"Their hotkeys are off too.") : hints[i],
@@ -934,11 +938,12 @@ static void pressed(int id) {
     } else if (id == IDOK || id == IDCANCEL) {  // Enter and Escape
         end_rename(id == IDOK);
     } else if (id >= ID_JUMP && id <= ID_LOOKS) {
-        bool* const all[6] = {&g_fixes.jump, &g_fixes.logos, &g_fixes.offline, &g_fixes.menu, &g_fixes.clicks, &g_fixes.looks};
+        bool* const all[7] = {&g_fixes.jump, &g_fixes.logos, &g_fixes.offline, &g_fixes.menu, &g_fixes.clicks, &g_fixes.borderless, &g_fixes.looks};
         bool& on = *all[id - ID_JUMP];
         on = !on;
         note(!save_fixes() ? L"Couldn't save the setting."
              : id == ID_CLICKS ? (on ? L"Mouse clicks count at once. Actions on a double click no longer work: put them on another key in the game." : L"")
+             : id == ID_BORDERLESS ? (on ? L"Set the game to windowed in its own options, at your screen's resolution. Then it fills the screen." : L"")
              : id == ID_JUMP || id == ID_LOOKS || !(g_games[0].running || g_games[1].running) ? L""
              : id == ID_MENU ? L"That counts from the next title screen." : L"That counts from the next time the game starts.");
     } else if (id == ID_CREDITS) {
@@ -1071,7 +1076,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR line, int show) {
         g_install[i] = button(right - 2 * BUTTON_W - GAP, GAMES_TOP + i * GAME_H + 5, BUTTON_W, ID_INSTALL + i);
         g_launch[i] = button(right - BUTTON_W, GAMES_TOP + i * GAME_H + 5, BUTTON_W, ID_LAUNCH + i);
     }
-    for (int i = 0; i < 6; i++) g_fix[i] = button(right - BUTTON_W, FIX_TOP + i * ROW, BUTTON_W, ID_JUMP + i);
+    for (int i = 0; i < 7; i++) g_fix[i] = button(right - BUTTON_W, FIX_TOP + i * ROW, BUTTON_W, ID_JUMP + i);
     g_preset = button(PRESET_X, PRESET_TOP, PRESET_W, ID_PRESET);
     g_name = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL, px(PRESET_X + 10), px(PRESET_TOP + 7), px(PRESET_W - 20),
                            px(18), g_wnd, (HMENU)(INT_PTR)ID_NAME, inst, nullptr);

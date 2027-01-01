@@ -23,12 +23,15 @@ void deadzone_apply(XINPUT_GAMEPAD* g);  // to what the game is about to read
 
 // fixes.cpp
 void fixes_early();  // DllMain, before the game runs: the logos, starting offline and the menu
-void fixes_poll();   // init_thread, twice a second: the jump, the menu and the look presets
+void fixes_poll();   // init_thread, twice a second: the jump, the menu, the look presets and the window
 
 // look.cpp
 void look_poll(bool on);  // init_thread, twice a second: the look presets, switched on or off
 bool xinput_read(DWORD user, XINPUT_STATE* st);  // as the game reads it, for when it doesn't
 void look_pad(DWORD user, XINPUT_GAMEPAD* g);  // what the game is about to read: our shortcuts are taken out
+
+// borderless.cpp
+bool borderless_poll(bool on);  // init_thread, twice a second; true: the game's window is borderless now
 
 // pattern.cpp: hex bytes, ?? for any, in the exe's first code section
 uint8_t* find_pattern(const char* pat);
