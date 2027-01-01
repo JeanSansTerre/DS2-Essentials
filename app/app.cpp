@@ -689,7 +689,7 @@ static std::wstring game_line(const Game& g) {
     case UNKNOWN_VERSION: return L"Only version " + v + L" is supported";
     case READY: return L"Mods not installed";
     case INSTALLED: return L"Mods installed";
-    case OLD: return L"Another version of the mods is installed";
+    case OLD: return L"Mods installed, update needed";  // (36 letters fit beside the buttons)
     default: return L"Idle: it needs version " + v;
     }
 }
