@@ -100,6 +100,8 @@ To release a version, change `VERSION` and `RELEASE_NOTES.md`: GitHub then build
   code is used)
 - adamk33n3r for [GoBorderless](https://github.com/adamk33n3r/GoBorderless), which the borderless window takes after (none of its
   code is used)
+- \_DTG\_ for the [Shopping Mod](https://www.nexusmods.com/darksouls2/mods/917), whose `.ds2cp` preset files the app can import and
+  export (none of its code is used)
 
 Made with Claude by Anthropic. Apache License 2.0 (`LICENSE.txt`); the others' licences are in `NOTICE.txt` and `third_party`, and
 behind the Credits button in the app.
