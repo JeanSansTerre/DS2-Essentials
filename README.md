@@ -51,6 +51,11 @@ Every save is a preset of its own, and becomes the chosen one. In the app you ca
 **Overwrite** puts the look your character has in the game now in the chosen preset's place and keeps its name; the old look goes to the
 Recycle Bin. Both games share them. Turned off, all these hotkeys are off too. If you had presets in DS2 Freecam, they're copied over the first time.
 
+**Import** and **Export** read and write `.ds2cp` files, the presets of the [Shopping Mod](https://www.nexusmods.com/darksouls2/mods/917) for
+Scholar by \_DTG\_, so looks shared for it work here, in both games, and yours work there. Only the game can turn such a file's face sliders into
+a face and back: an imported preset is made ready the first time you load it, and a preset can be exported once the game has run with this
+version, in character creation or playing a character.
+
 The hotkeys also work while the app's window is in front, so you can choose a preset there and load it without going back to the game.
 
 Nothing shows in the game when you save: the app's list shows the new preset. After loading a look of the other gender, wait about two

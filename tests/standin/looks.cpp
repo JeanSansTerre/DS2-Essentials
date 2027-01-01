@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <initializer_list>
+#include "../../src/ds2cp.h"
 
 static FILE* g_out;
 static int g_fails;
@@ -30,6 +31,9 @@ static const int MODEL_STORED = 0x68, MODEL_PARTS = 0x78, MODEL_SLIDERS = 0x80, 
 static const int MODEL_FLAGS = 0xE88, MODEL_FACE = 0xD08, MODEL_RECORD = 0xEF0, MODEL_SOURCE = 0x28, FACE_GEN = 0x18, GEN_PARAM = 0x20;
 static const int SOURCE_FIRST = 0x50, SOURCE_STATUS = 0x70, FIRST_VALUE = 8, STATUS_GENDER = 0x2C, STATUS_COLOUR = 0x20, STATUS_FLAGS = 0x4F0;
 static const int GM_PLAYER = 0xD0, GM_OTHER = 0x80, GM_STATE = 0x24AC;
+static const uint32_t MEMORY = 0x1618BA0, SLIDER_TABLE = 0x10F9B70;
+static const int PAR_SHAPE = 0x18, PAR_SLIDERS = 0xC4, SHAPE_TABLES = 8, SHAPE_GRIDS = 0x18, TABLES_THERE = 0x1578, TABLE_STEP = 0x90, LIMITS = 0x1B8;
+static const int MEM_KIND = 0x18, MEM_GIVE = 0x50, MEM_TAKE = 0x68;
 #else
 #define METHOD __fastcall
 #define SELF(self) self, void*
@@ -43,6 +47,9 @@ static const int MODEL_STORED = 0x34, MODEL_PARTS = 0x3C, MODEL_SLIDERS = 0x40, 
 static const int MODEL_FLAGS = 0x8C4, MODEL_FACE = 0x7DC, MODEL_RECORD = 0x930, MODEL_SOURCE = 0x14, FACE_GEN = 0xC, GEN_PARAM = 0x1C;
 static const int SOURCE_FIRST = 0x28, SOURCE_STATUS = 0x38, FIRST_VALUE = 4, STATUS_GENDER = 0x24, STATUS_COLOUR = 0x18, STATUS_FLAGS = 0x4EC;
 static const int GM_PLAYER = 0x74, GM_OTHER = 0x4C, GM_STATE = 0xDEC;
+static const uint32_t MEMORY = 0x119A694, SLIDER_TABLE = 0xEE8648;
+static const int PAR_SHAPE = 0xC, PAR_SLIDERS = 0xB4, SHAPE_TABLES = 4, SHAPE_GRIDS = 0x10, TABLES_THERE = 0xDA4, TABLE_STEP = 0x5C, LIMITS = 0xF0;
+static const int MEM_KIND = 0xC, MEM_GIVE = 0x28, MEM_TAKE = 0x34;
 #endif
 
 static void put(void* at, const void* p) { memcpy(at, &p, sizeof p); }
@@ -63,7 +70,7 @@ static void jump_to(uint32_t rva, const void* to) {
     poke(rva, c, sizeof c);
 }
 
-static uint8_t top[0x400], data[0x5000], chr[0x40], ctrl[0x40], model[0x1100], face[0x40], gen[0x40], par[0x100], status[0x40], flags[0x600],
+static uint8_t top[0x400], data[0x5000], chr[0x40], ctrl[0x40], model[0x1100], face[0x40], gen[0x40], par[0x240], status[0x40], flags[0x600],
     source[0x40], look[0xA2], cam[0x600], gm[0x3000], other[0x400];
 static void *f_chr[0x60], *f_ctrl[0x60], *f_model[0x60], *f_face[0x70], *f_source[0x40];
 static bool rounds;  // the look comes back a little smaller, as in the game
@@ -88,6 +95,72 @@ static bool METHOD r_set(SELF(uint8_t*), const uint8_t* rec) {
     return true;
 }
 static void METHOD nothing(SELF_ONLY(void*)) {}
+
+// The tables that turn sliders into a face's shape come from the game's files, so here they're made up: each slider
+// pulls the shape or the skin in a direction of its own. The game's code that uses them is the real one.
+struct Grid {
+    uint32_t rows, columns;
+    float *begin, *end, *room;
+    void* memory;
+};
+static uint8_t tables[0x1600], face_shape[SHAPE_GRIDS + 4 * sizeof(Grid)], entries[2][64][0x90];
+static float pull[2][64][50], grids[4][50];
+static void* f_memory[0x20];
+static void* g_memory = f_memory;
+static int given;
+static uint32_t* METHOD m_kind(SELF(void*), uint32_t* out, int) { return *out = 0x20, out; }
+static void* METHOD m_give(SELF(void*), size_t n, size_t) { return given++, malloc(n); }
+static void METHOD m_take(SELF(void*), void* p) { given--, free(p); }
+static void grid(void* at, uint32_t rows, uint32_t columns, float* v) {
+    const Grid g = {rows, columns, v, v + rows * columns, v + rows * columns, &g_memory};
+    memcpy(at, &g, sizeof g);
+}
+static void make_tables() {
+    unsigned r = 12345;
+    for (int t = 0; t < 2; t++) {
+        for (int i = 0; i < 64; i++) {
+            float all = 0;
+            for (float& f : pull[t][i]) r = r * 1103515245 + 12345, f = (float)(int)(r >> 16 & 0x7FFF) / 16384 - 1, all += f * f;
+            for (float& f : pull[t][i]) f /= __builtin_sqrtf(all);
+            grid(entries[t][i], 1, 50, pull[t][i]);
+        }
+        // (packed the way the game steps through them)
+        static uint8_t packed[2][64 * 0x90];
+        for (int i = 0; i < 64; i++) memcpy(packed[t] + i * TABLE_STEP, entries[t][i], sizeof(Grid));
+        uint8_t* at = tables + t * 2 * 4 * sizeof(void*);
+        put(at, packed[t]), put(at + sizeof(void*), packed[t] + 64 * TABLE_STEP);
+    }
+    memset(tables + TABLES_THERE, 1, 8);
+    for (int i = 0; i < 0x20; i++) f_memory[i] = (void*)r_self;
+    f_memory[MEM_KIND / sizeof(void*)] = (void*)m_kind, f_memory[MEM_GIVE / sizeof(void*)] = (void*)m_give, f_memory[MEM_TAKE / sizeof(void*)] = (void*)m_take;
+    put(B + MEMORY, &g_memory);
+    put(face_shape + SHAPE_TABLES, tables);
+    const int rows[4] = {50, 30, 50, 0};
+    for (int i = 0; i < 4; i++) grid(face_shape + SHAPE_GRIDS + i * sizeof(Grid), rows[i], rows[i] ? 1 : 0, grids[i]);
+    for (int i = 0; i < 6; i++) other[LIMITS + i] = i % 2 ? 100 : 0x9C;  // how far the shape goes
+    put(par + PAR_SHAPE, face_shape);
+}
+// What the sliders of a record should be, by the tables.
+static void expect(const uint8_t* rec, float* v) {
+    memset(v, 0, 81 * 4);
+    int k = 4;  // the first four are age and the like, which these tables don't have
+    for (int i = 0; i < 83; i++) {
+        uint32_t what;
+        memcpy(&what, B + SLIDER_TABLE + i * 4, 4);
+        if ((what & 0xFF00) == 0x1000) continue;  // a colour
+        const int t = (what & 0xFF00) != 0x300;
+        for (int j = 0; j < 50; j++) v[k] += pull[t][what & 0xFF][j] * (int8_t)rec[(t ? 0x60 : 0x10) + j] / 7;
+        k++;
+    }
+}
+static float far_off(const float* a, const float* b) {
+    float most = 0;
+    for (int i = 0; i < 81; i++) {
+        const float d = a[i] > b[i] ? a[i] - b[i] : b[i] - a[i];
+        if (!(d <= most)) most = d;
+    }
+    return most;
+}
 static void original() { originals++; }
 
 static volatile WORD* g_buttons;
@@ -142,7 +215,7 @@ static void write(const char* name, const char* text) {
 static void all_files(char* out) {  // every preset and the choice, in one text of 8000
     memset(out, 0, 8000);
     for (const char* n : {"looks\\chosen.txt", "looks\\1.txt", "looks\\2.txt", "looks\\3.txt", "looks\\4.txt", "looks\\5.txt"})
-        if (FILE* f = fopen(file(n), "rb")) fread(out + strlen(out), 1, 1000, f), fclose(f);
+        if (FILE* f = fopen(file(n), "rb")) fread(out + strlen(out), 1, 1500, f), fclose(f);
 }
 static bool changed() {  // since the last time it was asked
     static char was[8000], now[8000];
@@ -387,6 +460,62 @@ static DWORD WINAPI run(void*) {
     int files_there = 0;
     for (int i = 1; i < 6; i++) files_there += has(i == 1 ? "looks\\1.txt" : i == 2 ? "looks\\2.txt" : i == 3 ? "looks\\3.txt" : i == 4 ? "looks\\4.txt" : "looks\\5.txt");
     check(files_there == 2 && !memcmp(look, mine, 0xA2), "saving what was just loaded adds nothing and changes nothing");
+
+    // importing and exporting
+    auto preset = [&](int id, ess::Look* l, ess::Sliders* s, bool* waiting, char* name) {
+        char t[ess::LOOK_TEXT] = "", n[32];
+        snprintf(n, sizeof n, "looks\\%d.txt", id);
+        if (FILE* f = fopen(file(n), "rb")) fread(t, 1, sizeof t - 1, f), fclose(f);
+        ess::look_name(t, name);
+        return ess::look_parse(t, l, waiting) && ess::look_sliders(t, s);
+    };
+    ess::Look l;
+    ess::Sliders s, want;
+    bool waiting;
+    char name[ess::LOOK_NAME];
+    Sleep(300), frame();
+    check(!preset(1, &l, &s, &waiting, name), "while the face has no tables the presets stay as they are");
+    ess::Look saved = l;
+    make_tables();
+    Sleep(2800);
+    for (int i = 0; i < 4; i++) Sleep(260), frame();
+    check(preset(1, &l, &s, &waiting, name) && !waiting && !memcmp(&l, &saved, sizeof l), "a preset gets its sliders, its look stays the same");
+    expect(l.rec, want.v);
+    fprintf(g_out, "     %.5f off\n", far_off(s.v, want.v));
+    check(far_off(s.v, want.v) < 0.001f, "and they're the ones its shape has");
+    check(preset(2, &l, &s, &waiting, name), "so do the others");
+    changed(), Sleep(300), frame();
+    check(!changed(), "and then the files are left alone");
+
+    ess::Look in = {};
+    for (int i = 0; i < 0x10; i++) in.rec[i] = (uint8_t)(200 - i);
+    for (int i = 0; i < 0x82; i++) in.rec[0x10 + i] = (uint8_t)(i * 29 % 61 - 30);
+    memset(in.rec + 0x42, 0, 30);  // (no slider moves these)
+    in.rec[0x94] = 3, in.rec[0x95] = 0x12, in.rec[0x96] = 1, in.rec[0x98] = 0xFF;
+    ess::look_choices(&in);
+    expect(in.rec, want.v);
+    std::string from = ess::cp_write(in, want, "Made up"), called;
+    char text[ess::LOOK_TEXT];
+    check(ess::cp_read(from, &l, &s, &called), "a file of the other mod is read");
+    ess::look_format(l, text, sizeof text, called.c_str(), &s, true);
+    write("looks\\7.txt", text), write("looks\\chosen.txt", "7\n");
+    status[STATUS_GENDER] = 0, another_look(), applied = 0;
+    press(L3 | Y);
+    float shape[81];
+    expect(look, shape);
+    fprintf(g_out, "     %.3f off\n", far_off(shape, want.v));
+    check(applied == 1 && far_off(shape, want.v) < 0.6f, "imported and loaded at once: the shape has those sliders");
+    check(!memcmp(look, in.rec, 0x10) && !memcmp(look + 0x92, in.rec + 0x92, 0x10) && choice[4] == 3 && choice[6] == 2, "and the colours, hair and the rest");
+    check(preset(7, &l, &s, &waiting, name) && !waiting && !strcmp(name, "Made up") && !memcmp(&s, &want, sizeof s) && !memcmp(l.rec + 0x10, look + 0x10, 0x82),
+          "it's kept with its shape, its name and the same sliders");
+    ess::look_format(in, text, sizeof text, "Waits", &want, true);
+    write("looks\\8.txt", text), Sleep(300), play(600);
+    check(preset(8, &l, &s, &waiting, name) && !waiting, "while playing an imported one is completed too");
+    check(par[PAR_SLIDERS] == 0 && grids[0][0] == 0 && grids[2][0] == 0, "the character's own face isn't touched");
+    check(!given, "the game's memory was given back");
+    remove(file("looks\\7.txt")), remove(file("looks\\8.txt")), write("looks\\chosen.txt", "1\n");
+    put(par + PAR_SHAPE, nullptr), changed();
+    press(L3 | Y);
 
     // the switch
     write("fixes.txt", "jumpfix=1\nskiplogos=1\noffline=1\nfastermenu=1\nnodoubleclickdelay=1\nlookpresets=0\n");
