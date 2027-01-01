@@ -14,6 +14,9 @@
 // Loading runs inside the screen's own update, on the game's thread, so only while that screen is open. The playing
 // character is only ever read, in the camera's update (0x492880; 0x497d60), which the game also does each frame.
 // Switched off, both of those are the game's own code again.
+//
+// A record has the shape a face's sliders make, not the sliders. For the app's import and export (ds2cp.h) the game's
+// own functions turn one into the other, on a copy of a face's settings that nothing else sees.
 #include "common.h"
 #include "looks.h"
 #include "name.h"
@@ -46,6 +49,13 @@ static const char* const CAMERA =
     "40 55 56 57 48 8D 6C 24 B9 48 81 EC D0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 27 80 79 10 00 48 8B F2 48 8B F9 0F 84";
 static const char* const STORED = "40 53 48 83 EC 20 48 8B D9 48 8B 49 28 48 8B 01 FF 50 50 48 8B 4B 28 0F B6 50 08 88 93 89 0F 00 00";
 static const char* const MANAGER = "48 8B 05 ?? ?? ?? ?? 48 8B 80 D0 00 00 00";  // mov rax,[GameManagerImp]; mov rax,[rax+D0]
+// A face's settings (0x4f6be0, 0x4f4a70 and 0x4f5680 in Scholar 1.03; 0x4f3ac0, 0x4f34d0 and 0x4f5c60 in the original).
+static const size_t PAR_SHAPE = 0x18, PAR_READY = 0x2B, PAR_SLIDERS = 0xC4, SHAPE_GRIDS = 0x18;
+static const char* const SHAPE_MAKE = "40 53 48 83 EC 20 48 8B D9 84 D2 74 0A 80 79 29 00 0F 85 ?? ?? ?? ?? 80 79 24 00 0F B6 41 2A";
+static const char* const SHAPE_READ = "40 55 53 48 8B EC 4C 8B 41 18 F3 0F 10 05 ?? ?? ?? ?? F3 0F 10 15";
+static const char* const SHAPE_SET =
+    "48 89 5C 24 10 48 89 6C 24 18 56 57 41 54 41 56 41 57 48 81 EC E0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 D0 00 "
+    "00 00 BE 03 00 00 00 4C 8B FA 4C 8B F1";
 #else
 #define METHOD __thiscall
 #define TAKES_SELF(self) self, void*
@@ -67,6 +77,11 @@ static const char* const CAMERA =
     "56 57 8B 7B 08 8B F1 80 7E 14 00 89 7D D8 0F 84";
 static const char* const STORED = "56 8B F1 8B 4E 14 8B 01 8B 50 28 FF D2 8A 40 04 8B 4E 14 88 86 C9 09 00 00";
 static const char* const MANAGER = "8B 0D ?? ?? ?? ?? 8B 49 74 5F 85 C9 74 4D 8B 11 8B 82 90 00 00 00";  // mov ecx,[GameManagerImp]
+static const size_t PAR_SHAPE = 0xC, PAR_READY = 0x1B, PAR_SLIDERS = 0xB4, SHAPE_GRIDS = 0x10;
+static const char* const SHAPE_MAKE = "55 8B EC 80 7D 08 00 56 8B F1 74 0A 80 7E 19 00 0F 85 ?? ?? ?? ?? 80 7E 14 00 8A 46 1A";
+static const char* const SHAPE_READ = "55 8B EC 83 EC 08 F3 0F 10 25 ?? ?? ?? ?? F3 0F 10 2D ?? ?? ?? ?? 8B 55 08 F2 0F 10 0D";
+static const char* const SHAPE_SET =
+    "55 8B EC 83 EC 6C A1 ?? ?? ?? ?? 33 C5 89 45 FC 8B 45 08 53 56 57 8B D9 89 45 94 C7 45 98 03 00 00 00 8D 75 A8";
 #endif
 static const int STATE_IN_WORLD = 0x1E;  // GM_STATE; GM_TRANSITION: 1 a change of it, 2 a warp, 4 back to the title
 
@@ -77,6 +92,13 @@ typedef bool(METHOD* ApplyFn)(uint8_t* models, int which, const uint8_t* rec);
 typedef void(METHOD* ChooseFn)(uint8_t* state, int which, int value);
 typedef uint8_t*(METHOD* GetFn)(uint8_t* self);
 typedef void(METHOD* CameraFn)(uint8_t* self, float* dt);
+
+typedef void(METHOD* MakeFn)(uint8_t* par, int unless_held);
+typedef bool(METHOD* ShapeFn)(uint8_t* par, uint8_t* shape);
+
+static MakeFn g_shape_make;   // the sliders into the shape
+static ShapeFn g_shape_read;  // the shape into a record's bytes
+static ShapeFn g_shape_set;   // a record's bytes into the shape, and its sliders
 
 static UpdateFn o_update;
 static CameraFn o_camera;
@@ -143,17 +165,19 @@ static WORD pad_behind_app() {
     return b;
 }
 
+static uint8_t* whole_face(uint8_t* model) {
+    uint8_t* face = model ? g_face_of(model) : nullptr;
+    // The game's functions go through these two themselves, and not every one checks them.
+    uint8_t* gen = face ? *(uint8_t**)(face + FACE_GEN) : nullptr;
+    return gen && *(uint8_t**)(gen + GEN_PARAM) ? face : nullptr;
+}
 // The double's face, or null while its model is being loaded.
 static uint8_t* face_of_double(uint8_t* data) {
     uint32_t* h = (uint32_t*)(data + DATA_DOUBLE);
     if (!(*h & 0xFFFFF80)) return nullptr;
     uint8_t* c = g_resolve(h);
     uint8_t* ctrl = c ? get(c, CHR_CTRL) : nullptr;
-    uint8_t* model = ctrl ? get(ctrl, CTRL_MODEL) : nullptr;
-    uint8_t* face = model ? g_face_of(model) : nullptr;
-    // The game's functions go through these two themselves, and not every one checks them.
-    uint8_t* gen = face ? *(uint8_t**)(face + FACE_GEN) : nullptr;
-    return gen && *(uint8_t**)(gen + GEN_PARAM) ? face : nullptr;
+    return ctrl ? whole_face(get(ctrl, CTRL_MODEL)) : nullptr;
 }
 
 static bool read_record(uint8_t* face, uint8_t* rec) {
@@ -162,6 +186,96 @@ static bool read_record(uint8_t* face, uint8_t* rec) {
     buf[LOOK_FLAGS] &= 0x7F;
     memcpy(rec, buf, LOOK_RECORD);
     return true;
+}
+
+// A face's settings of our own, for the game's functions to work in. Made from a real one: that has the game's tables
+// and memory functions in it. The numbers are in our memory, in grids as large as the game's, so it never gives any back.
+struct Grid {
+    uint32_t rows, columns;
+    float *begin, *end, *room;
+    void* memory;
+};
+struct Shaper {
+    alignas(16) uint8_t par[0x210] = {};
+    alignas(16) uint8_t shape[SHAPE_GRIDS + 4 * sizeof(Grid)] = {};
+    float numbers[4][64] = {};
+
+    bool copy(uint8_t* face) {
+        uint8_t* real = *(uint8_t**)(*(uint8_t**)(face + FACE_GEN) + GEN_PARAM);
+        uint8_t* from = *(uint8_t**)(real + PAR_SHAPE);
+        if (!g_shape_make || !from) return false;
+        memcpy(shape, from, sizeof shape);
+        const uint32_t size[4] = {50, 30, 50, 0};  // a record has these three, 0: any
+        for (int i = 0; i < 4; i++) {
+            Grid& g = ((Grid*)(shape + SHAPE_GRIDS))[i];
+            const uint32_t n = g.rows * g.columns;
+            if (n > 64 || g.rows > 64 || (size[i] && n != size[i]) || g.end - g.begin != (ptrdiff_t)n) return false;
+            g.begin = numbers[i];
+            g.end = g.room = numbers[i] + n;
+        }
+        *(uint8_t**)(par + PAR_SHAPE) = shape;
+        par[PAR_READY] = 1;
+        return true;
+    }
+    // Each slider in turn moves the shape until it's at its value, which moves the ones before it a little. So it's
+    // done again until nothing changes.
+    bool make(const Sliders& s, uint8_t* bytes) {
+        uint8_t last[LOOK_SHAPE_N] = {};
+        bool any = false, zero = true;
+        memcpy(par + PAR_SLIDERS, s.v, sizeof s.v);
+        for (int i = 0; i < 40; i++) {
+            g_shape_make(par, 0);
+            if (!g_shape_read(par, bytes)) return false;
+            if (!memcmp(last, bytes, sizeof last)) break;
+            memcpy(last, bytes, sizeof last);
+        }
+        for (uint8_t b : last) any = any || b;
+        for (float f : s.v) zero = zero && f == 0;
+        return any || zero;  // (all zero: the game's tables aren't there yet)
+    }
+    bool sliders(const uint8_t* bytes, Sliders* out) {
+        uint8_t in[LOOK_SHAPE_N];
+        bool any = false, zero = true;
+        memcpy(in, bytes, sizeof in);
+        if (!g_shape_set(par, in)) return false;
+        memcpy(out->v, par + PAR_SLIDERS, sizeof out->v);
+        for (uint8_t b : in) any = any || b;
+        for (float f : out->v) zero = zero && f == 0;
+        return sliders_ok(*out) && (!zero || !any);
+    }
+};
+// Gives a preset what it still lacks: the shape if it was imported, else the sliders. False: not now.
+static bool complete(uint8_t* face, Preset* p) {
+    if (!p->waiting && p->has_sliders) return true;
+    Shaper s;
+    Preset q = *p;
+    if (!s.copy(face) || !(q.waiting ? s.make(q.sliders, q.look.rec + LOOK_SHAPE) : s.sliders(q.look.rec + LOOK_SHAPE, &q.sliders))) return false;
+    q.waiting = false;
+    q.has_sliders = true;
+    *p = q;
+    return true;
+}
+// Does that for all of them, one at a time, when something changed in their folder.
+static void complete_all(uint8_t* face) {
+    static DWORD at, wait;
+    static FILETIME done;
+    static int failed;  // only said once
+    wchar_t path[MAX_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!face || !g_shape_make || GetTickCount() - at < wait) return;
+    at = GetTickCount();
+    wait = 250;
+    if (!looks_path(data_dir(), L"looks", path) || !GetFileAttributesExW(path, GetFileExInfoStandard, &a) || !CompareFileTime(&a.ftLastWriteTime, &done)) return;
+    for (const Preset& was : looks_all(data_dir())) {
+        if (!was.waiting && was.has_sliders) continue;
+        Preset p = was;
+        if (complete(face, &p) && looks_write(data_dir(), p))
+            return logf("look presets: number %d %s", p.id, was.waiting ? "was imported, its shape is made" : "has its sliders now, for the export");
+        if (failed != p.id) logf("look presets: number %d can't be completed yet", p.id);
+        failed = p.id;
+        wait = 3000;  // the face may not be whole yet
+    }
+    if (wait == 250) done = a.ftLastWriteTime;
 }
 
 static bool apply_record(uint8_t* data, const uint8_t* rec) {
@@ -217,6 +331,10 @@ static void load(uint8_t* data) {
     uint8_t now[LOOK_RECORD];
     if (!looks_chosen(data_dir(), &p)) return logf("look presets: none to load yet");
     if (!read_record(face_of_double(data), now)) return logf("look presets: not loaded, the character is still loading");
+    if (p.waiting) {
+        if (!complete(face_of_double(data), &p)) return logf("look presets: not loaded, number %d was imported and its shape can't be made", p.id);
+        looks_write(data_dir(), p);
+    }
     uint8_t* state = data + DATA_STATE;
     const bool other = !l.rec[LOOK_GENDER] != !now[LOOK_GENDER];
     // The menu's own way to change gender, then the look, which goes on top of the new body.
@@ -276,16 +394,21 @@ static void __fastcall hk_update(TAKES_SELF(uint8_t* top), float dt, bool active
         look_again(data);
         Look l = {};
         if (asked() && look_now(data, &l)) answer(l);
+        complete_all(face_of_double(data));
     }
     o_update(top, dt, active, input);
 }
 
-static bool look_playing(uint8_t* gm, Look* out) {
+static uint8_t* model_playing(uint8_t* gm) {
     uint8_t* chr = *(uint8_t**)(gm + GM_PLAYER);
     uint8_t* ctrl = chr ? get(chr, CHR_CTRL) : nullptr;
     uint8_t* model = ctrl ? get(ctrl, CTRL_MODEL) : nullptr;
     // Only a model that keeps its record the way a player's does.
-    return model && method<uint8_t*>(model, MODEL_STORED) == g_stored && look_from_record(get(model, MODEL_STORED), out);
+    return model && method<uint8_t*>(model, MODEL_STORED) == g_stored ? model : nullptr;
+}
+static bool look_playing(uint8_t* gm, Look* out) {
+    uint8_t* model = model_playing(gm);
+    return model && look_from_record(get(model, MODEL_STORED), out);
 }
 
 static void __fastcall hk_camera(TAKES_SELF(uint8_t* self), float* dt) {
@@ -302,6 +425,7 @@ static void __fastcall hk_camera(TAKES_SELF(uint8_t* self), float* dt) {
     const bool playing = !screen_open() && gm && *(int*)(gm + GM_STATE) == STATE_IN_WORLD && !(gm[GM_TRANSITION] & 7);
     Look l = {};
     if (playing && asked() && look_playing(gm, &l)) answer(l);
+    if (playing) complete_all(whole_face(model_playing(gm)));
     if (!down || !playing) held = false;
     if (!held || GetTickCount() - since < 1000) return;
     held = false;
@@ -322,6 +446,14 @@ static void find_places() {
     g_face_of = (GetFn)call_target(leave + LEAVE_FACE);
     g_apply = (ApplyFn)call_target(copy + COPY_APPLY);
     g_choose = (ChooseFn)choose;
+    uint8_t *make = find_pattern(SHAPE_MAKE), *read = find_pattern(SHAPE_READ), *set = find_pattern(SHAPE_SET);
+    if (make && read && set) {
+        g_shape_make = (MakeFn)make;
+        g_shape_read = (ShapeFn)read;
+        g_shape_set = (ShapeFn)set;
+    } else {
+        logf("look presets: no import or export (%d %d %d)", !!make, !!read, !!set);
+    }
     if (MH_CreateHook(update, (void*)hk_update, (void**)&o_update) != MH_OK) {
         logf("look presets: hook FAILED");
         return;

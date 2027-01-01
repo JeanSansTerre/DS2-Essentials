@@ -49,22 +49,35 @@ inline uint32_t crc32(const std::string& s) {
     }
     return ~c;
 }
-// The one file in the zip that build.sh makes, which isn't compressed. Checked against the zip's own
-// checksum. Empty: it's another kind of zip, or damaged.
-inline std::string unzip_only(const std::string& zip) {
+// A file from the zips that build.sh makes, which aren't compressed. Checked against the zip's own
+// checksum. Empty: it isn't there, it's another kind of zip, or damaged. With no name, the zip's only file.
+inline std::string unzip_file(const std::string& zip, const std::string& name) {
     auto u16 = [&](size_t at) { return (uint32_t)(uint8_t)zip[at] | (uint32_t)(uint8_t)zip[at + 1] << 8; };
     auto u32 = [&](size_t at) { return u16(at) | u16(at + 2) << 16; };
     const size_t end = zip.rfind("PK\5\6");
-    if (end == std::string::npos || zip.size() - end < 22 || u16(end + 10) != 1) return "";
-    const size_t dir = u32(end + 16);
-    if (dir > zip.size() || zip.size() - dir < 46 || zip.compare(dir, 4, "PK\1\2")) return "";
-    const uint32_t method = u16(dir + 10), crc = u32(dir + 16), packed = u32(dir + 20), size = u32(dir + 24);
-    const size_t local = u32(dir + 42);
-    if (method != 0 || packed != size || local > zip.size() || zip.size() - local < 30 || zip.compare(local, 4, "PK\3\4")) return "";
-    const size_t data = local + 30 + u16(local + 26) + u16(local + 28);
-    if (data > zip.size() || zip.size() - data < size) return "";
-    const std::string out = zip.substr(data, size);
-    return crc32(out) == crc ? out : "";
+    if (end == std::string::npos || zip.size() - end < 22) return "";
+    const uint32_t files = u16(end + 10);
+    if (name.empty() && files != 1) return "";
+    size_t dir = u32(end + 16);
+    for (uint32_t i = 0; i < files; i++) {
+        if (dir > zip.size() || zip.size() - dir < 46 || zip.compare(dir, 4, "PK\1\2")) return "";
+        const size_t length = u16(dir + 28);
+        std::string its = zip.substr(dir + 46, length);
+        for (char& c : its) if (c == '/') c = '\\';
+        if (!name.empty() && its != name) {
+            dir += 46 + length + u16(dir + 30) + u16(dir + 32);
+            continue;
+        }
+        const uint32_t method = u16(dir + 10), crc = u32(dir + 16), packed = u32(dir + 20), size = u32(dir + 24);
+        const size_t local = u32(dir + 42);
+        if (method != 0 || packed != size || local > zip.size() || zip.size() - local < 30 || zip.compare(local, 4, "PK\3\4")) return "";
+        const size_t data = local + 30 + u16(local + 26) + u16(local + 28);
+        if (data > zip.size() || zip.size() - data < size) return "";
+        const std::string out = zip.substr(data, size);
+        return crc32(out) == crc ? out : "";
+    }
+    return "";
 }
+inline std::string unzip_only(const std::string& zip) { return unzip_file(zip, ""); }
 
 }  // namespace ess

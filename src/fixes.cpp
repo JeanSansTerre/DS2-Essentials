@@ -270,11 +270,12 @@ void fixes_poll() {
     static int found = -1;  // not looked for yet
     static uint8_t* place;
     static bool on, told;
-    static HANDLE jump_signal, offline_signal;
+    static HANDLE jump_signal, offline_signal, borderless_signal;
     read_fixes();
     faster_menu();
     fast_clicks();
     look_poll(g_fixes.looks);
+    signal_app(&borderless_signal, BORDERLESS_SIGNAL, borderless_poll(g_fixes.borderless));
     static bool offline_checked;
     if (g_offline[0] && !offline_checked) {  // did the change outlast the game's own start?
         offline_checked = true;

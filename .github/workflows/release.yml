@@ -1,6 +1,6 @@
 name: release
 # Publishes a release when VERSION names one that isn't out yet; any other push does nothing. The app looks
-# for its updates by the tag (v1.2.3) and the zip's name, so both come from VERSION. Its text is RELEASE_NOTES.md.
+# for its updates by the tag (v1.2.3) and the zips' names (build.sh), so they come from VERSION. Its text is RELEASE_NOTES.md.
 on:
   push:
     branches: [main]
@@ -39,12 +39,12 @@ jobs:
           APP_VERSION: ${{ steps.version.outputs.version }}
         run: |
           ./build.sh
-          tests/run.sh "dist/DS2-Essentials-$APP_VERSION.zip" "$APP_VERSION"
+          tests/run.sh dist "$APP_VERSION"
           sha256sum dist/*.zip
       - name: Publish
         if: steps.version.outputs.new
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "v$VERSION" "dist/DS2-Essentials-$VERSION.zip" --title "DS2 Essentials $VERSION" \
+          gh release create "v$VERSION" "dist/Download-DS2-Essentials-$VERSION.zip" "dist/DS2-Essentials-$VERSION.zip" --title "DS2 Essentials $VERSION" \
             --target "$GITHUB_SHA" --latest --notes-file RELEASE_NOTES.md

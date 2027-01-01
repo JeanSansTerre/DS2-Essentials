@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds and runs the native checks with zig's clang (the same one build.sh uses).
-#   run.sh [ZIP VERSION]      with a zip from build.sh, checks that too
+#   run.sh [DIR VERSION]      with the folder build.sh made, checks its zips too
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out="$(mktemp -d)"

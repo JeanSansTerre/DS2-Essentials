@@ -1,4 +1,4 @@
-// The jump fix, the logo skip, starting offline, the faster menu, the clicks and the look presets: their settings file and the machine code of the
+// The jump fix, the logo skip, starting offline, the faster menu, the clicks, the look presets and the borderless window: their settings file and the machine code of the
 // jump fix, without Windows headers, so the app, the DLL and tests/fixes_test.cpp share them.
 #pragma once
 #include <stdint.h>
@@ -8,30 +8,33 @@
 namespace ess {
 
 struct Fixes {
-    bool jump = true, logos = true, offline = true, menu = true, clicks = true, looks = true;  // on without a settings file: installing is enough
+    bool jump = true, logos = true, offline = true, menu = true, clicks = true, looks = true, borderless = true;  // on without a settings file: installing is enough
 };
 
 // fixes.txt in the data folder. The app writes it, the DLL reads it.
 inline int fixes_format(const Fixes& f, char* out, size_t n) {
-    return snprintf(out, n, "jumpfix=%d\nskiplogos=%d\noffline=%d\nfastermenu=%d\nnodoubleclickdelay=%d\nlookpresets=%d\n", f.jump ? 1 : 0, f.logos ? 1 : 0, f.offline ? 1 : 0,
-                    f.menu ? 1 : 0, f.clicks ? 1 : 0, f.looks ? 1 : 0);
+    return snprintf(out, n, "jumpfix=%d\nskiplogos=%d\noffline=%d\nfastermenu=%d\nnodoubleclickdelay=%d\nlookpresets=%d\nborderless=%d\n", f.jump ? 1 : 0, f.logos ? 1 : 0, f.offline ? 1 : 0,
+                    f.menu ? 1 : 0, f.clicks ? 1 : 0, f.looks ? 1 : 0, f.borderless ? 1 : 0);
 }
 // False: not a whole file of ours, *out is left as it was.
 inline bool fixes_parse(const char* text, Fixes* out) {
-    int jump, logos, offline, menu = 1, clicks = 1, looks = 1;  // older files end before these
-    if (sscanf(text, "jumpfix=%d skiplogos=%d offline=%d fastermenu=%d nodoubleclickdelay=%d lookpresets=%d", &jump, &logos, &offline, &menu, &clicks, &looks) < 3) return false;
+    int jump, logos, offline, menu = 1, clicks = 1, looks = 1, borderless = 1;  // older files end before these
+    if (sscanf(text, "jumpfix=%d skiplogos=%d offline=%d fastermenu=%d nodoubleclickdelay=%d lookpresets=%d borderless=%d", &jump, &logos, &offline, &menu, &clicks, &looks,
+               &borderless) < 3) return false;
     out->jump = jump != 0;
     out->logos = logos != 0;
     out->offline = offline != 0;
     out->menu = menu != 0;
     out->clicks = clicks != 0;
     out->looks = looks != 0;
+    out->borderless = borderless != 0;
     return true;
 }
 
 // Held by the DLL while the fix is in place in the game; the app shows it.
 #define JUMPFIX_SIGNAL L"Local\\DS2EssentialsJumpFixOn"
 #define OFFLINE_SIGNAL L"Local\\DS2EssentialsOfflineOn"
+#define BORDERLESS_SIGNAL L"Local\\DS2EssentialsBorderlessOn"
 
 // The code that runs in the middle of the game's jump sum (fixes.cpp): xmm0 becomes the character's
 // steady speed, and *used becomes 1. If anything on the way is missing, neither changes.
